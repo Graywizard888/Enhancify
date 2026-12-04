@@ -1,5 +1,16 @@
 #!/data/data/com.termux/files/usr/bin/bash
 
+# Shellterm (com.gwterm) under termux-compat exports com.termux paths. If those cannot be created (a build without
+# the path translation), use the app's own folder instead. Termux creates the folder fine, so nothing changes there.
+if [ -n "$SHELLTERM_APP_DIR" ] && ! mkdir -p "$HOME/Enhancify" 2> /dev/null; then
+    _app="${SHELLTERM_APP_DIR%%:*}"
+    for _v in HOME PREFIX TMPDIR PATH LD_LIBRARY_PATH; do
+        _val="${!_v}"
+        [ -n "$_val" ] && export "$_v=${_val//\/data\/data\/com.termux/$_app}"
+    done
+    unset _app _v _val
+fi
+
 SRC="$HOME/Enhancify"
 
 RED='\033[0;31m'
