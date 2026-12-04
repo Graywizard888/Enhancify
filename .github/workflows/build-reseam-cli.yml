@@ -126,13 +126,21 @@ jobs:
           TITLE="Reseam CLI ($CHANNEL) - $REF @ $COMMIT (Android arm64)"
           NOTES="Reseam engine $REF ($COMMIT) built from source for aarch64-linux-android (Termux/Shellterm). Needs Java 17+ (pkg install openjdk-17/21/25). Built from https://github.com/Reseam/reseam with the desktop runtime enabled."
           # Drafts are not found by tag, so look them up by listing.
-          mapfile -t IDS < <(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
-            -q ".[] | select(.draft and .tag_name == \"$TAG\") | .id")
+          find_drafts() {
+            gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+              -q ".[] | select(.draft == true and .tag_name == \"$TAG\") | .id"
+          }
+          mapfile -t IDS < <(find_drafts)
           if [ "${#IDS[@]}" -eq 0 ]; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES"
-            mapfile -t IDS < <(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
-              -q ".[] | select(.draft and .tag_name == \"$TAG\") | .id")
+            # A new draft can take a few seconds to show up in the list.
+            for _ in 1 2 3 4 5 6 7 8; do
+              mapfile -t IDS < <(find_drafts)
+              [ "${#IDS[@]}" -gt 0 ] && break
+              sleep 5
+            done
           fi
+          [ "${#IDS[@]}" -gt 0 ] || { echo "::error::draft release $TAG not found"; exit 1; }
           ID="${IDS[0]}"
           for extra in "${IDS[@]:1}"; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$extra"; done
           # Replace the old CLI files in the draft.
