@@ -125,10 +125,11 @@ jobs:
           COMMIT=$(git -C reseam rev-parse --short HEAD)
           TITLE="Reseam CLI ($CHANNEL) - $REF @ $COMMIT (Android arm64)"
           NOTES="Reseam engine $REF ($COMMIT) built from source for aarch64-linux-android (Termux/Shellterm). Needs Java 17+ (pkg install openjdk-17/21/25). Built from https://github.com/Reseam/reseam with the desktop runtime enabled."
-          # Drafts are not found by tag, so look them up by listing.
+          # Drafts are not found by tag (GitHub reports an "untagged-..." tag for them), so look them up by listing and match
+          # on the tag or on the title prefix.
           find_drafts() {
             gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
-              -q ".[] | select(.draft == true and .tag_name == \"$TAG\") | .id"
+              -q ".[] | select(.draft == true and (.tag_name == \"$TAG\" or ((.name // \"\") | startswith(\"Reseam CLI ($CHANNEL) \")))) | .id"
           }
           mapfile -t IDS < <(find_drafts)
           if [ "${#IDS[@]}" -eq 0 ]; then
