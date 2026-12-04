@@ -26,7 +26,9 @@ installApp() {
                 sleep 1
 
                 local aligned_apk_path
-                aligned_apk_path=$(mktemp --suffix=.apk)
+                # Same folder as the apk, with a path relative to the working dir: zipalign is a static binary that bypasses libc, so
+                # terminals that translate com.termux paths (Shellterm) cannot rewrite $TMPDIR for it. Also keeps the final mv on one filesystem.
+                aligned_apk_path=$(mktemp -p "$(dirname "$apk_path")" --suffix=.apk)
 
                 local zipalign_output
                 zipalign_output=$("$zipalign_bin" -f -P 16 4 "$apk_path" "$aligned_apk_path" 2>&1)
