@@ -9,31 +9,29 @@ installApp() {
         local signed_apk_path="apps/$APP_NAME/$APP_VER-$SOURCE.apk"
 
         if [ "$Use_CUSTOM_KEYSTORE" == on ]; then
+            # Prefer the Java aligner (utils/src/ZipAlign.java): it runs wherever Java does. The bundled native zipalign is a
+            # static binary that Android refuses to start from the app folder in some terminals (e.g. Shellterm).
+            local zipalign_jar="$HOME/Enhancify/utils/ZipAlign.jar"
             local zipalign_bin="$HOME/Enhancify/utils/zipalign"
-            if [ -f "$zipalign_bin" ]; then
-                if [ ! -x "$zipalign_bin" ]; then
-                    notify info "zipalign missing execute permission\nApplying chmod +x..."
-                    sleep 1
-                    if ! chmod +x "$zipalign_bin" 2>/dev/null; then
-                        notify msg "Failed to set execute permission on zipalign\nSkipping realignment"
-                        sleep 1
-                    fi
-                fi
+            local -a zipalign_cmd=()
+            if [ -f "$zipalign_jar" ] && command -v java &> /dev/null; then
+                zipalign_cmd=(java -jar "$zipalign_jar")
+            elif [ -f "$zipalign_bin" ]; then
+                [ -x "$zipalign_bin" ] || chmod +x "$zipalign_bin" 2> /dev/null
+                [ -x "$zipalign_bin" ] && zipalign_cmd=("$zipalign_bin")
             fi
 
-            if [ -x "$zipalign_bin" ]; then
+            if [ "${#zipalign_cmd[@]}" -gt 0 ]; then
                 notify info "Realigning apk"
                 sleep 1
 
                 local aligned_apk_path
-                # Same folder as the apk, with a path relative to the working dir: zipalign is a static binary that bypasses libc, so
-                # terminals that translate com.termux paths (Shellterm) cannot rewrite $TMPDIR for it. Also keeps the final mv on one filesystem.
-                aligned_apk_path=$(mktemp -p "$(dirname "$apk_path")" --suffix=.apk)
+                aligned_apk_path="${apk_path%.apk}.aligned.tmp"
 
                 local zipalign_output
-                zipalign_output=$("$zipalign_bin" -f -P 16 4 "$apk_path" "$aligned_apk_path" 2>&1)
+                zipalign_output=$("${zipalign_cmd[@]}" -f -P 16 4 "$apk_path" "$aligned_apk_path" 2>&1)
 
-                if [ $? -eq 0 ]; then
+                if [ $? -eq 0 ] && [ -s "$aligned_apk_path" ]; then
                     notify info "Realigning success\ncontinuing signing"
                     mv -f "$aligned_apk_path" "$apk_path"
                 else
