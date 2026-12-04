@@ -88,7 +88,13 @@ jobs:
         working-directory: reseam
         run: |
           cargo xtask regen patch-api
-          cargo xtask runtime
+          # Gradle plugin downloads occasionally fail on a first try; retry before giving up.
+          for attempt in 1 2 3; do
+            cargo xtask runtime && break
+            [ "$attempt" -eq 3 ] && exit 1
+            echo "::warning::cargo xtask runtime failed (attempt $attempt), retrying"
+            sleep 20
+          done
 
       - name: Build the CLI for Android
         working-directory: reseam
