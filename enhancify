@@ -608,7 +608,11 @@ installDependencies() {
 
     sed -i '/allow-external-apps/s/# //' "$HOME/.termux/termux.properties" 2>/dev/null
 
-    [ -e "$SRC/bin" ] || mkdir -p "$SRC/bin"
+    # Terminals other than Termux (e.g. Shellterm) may not map the com.termux paths; stop with a clear message instead of a download loop.
+    if [ ! -d "$SRC/bin" ] && ! mkdir -p "$SRC/bin"; then
+        print_error "Cannot create $SRC/bin. Update your terminal app (Shellterm: build with the com.termux path fix) and retry."
+        return 1
+    fi
 
     AAPT2="$SRC/bin/aapt2"
     APK_EDITOR="$SRC/bin/APKEditor.jar"
