@@ -6,6 +6,8 @@ name: Build Reseam CLI (Android arm64)
 # Java installed in Termux (pkg install openjdk-17/21/25), exactly like the desktop CLI does.
 
 on:
+  pull_request:
+    paths: [".github/workflows/build-reseam-cli.yml"]
   workflow_dispatch:
     inputs:
       channel:
@@ -29,6 +31,10 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   TARGET: aarch64-linux-android
+  # Manual runs use the inputs; pull_request runs (which test this workflow) use the defaults.
+  CHANNEL: ${{ inputs.channel || 'stable' }}
+  REF: ${{ inputs.reseam_ref || 'v1.2.1' }}
+  API_LEVEL: ${{ inputs.api_level || '24' }}
 
 jobs:
   build:
@@ -36,7 +42,7 @@ jobs:
     timeout-minutes: 120
     steps:
       - name: Check out the Reseam engine
-        run: git clone --depth 1 --branch "${{ inputs.reseam_ref }}" https://github.com/Reseam/reseam.git reseam
+        run: git clone --depth 1 --branch "${{ env.REF }}" https://github.com/Reseam/reseam.git reseam
 
       - uses: actions/setup-java@v4
         with:
@@ -57,7 +63,7 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
             reseam/target
-          key: reseam-${{ inputs.reseam_ref }}-${{ runner.os }}
+          key: reseam-${{ env.REF }}-${{ runner.os }}
           restore-keys: reseam-
 
       - name: Install the pinned BoltFFI generator
@@ -87,7 +93,7 @@ jobs:
         run: |
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          CC="$BIN/aarch64-linux-android${{ inputs.api_level }}-clang"
+          CC="$BIN/aarch64-linux-android${{ env.API_LEVEL }}-clang"
           export CC_aarch64_linux_android="$CC"
           export AR_aarch64_linux_android="$BIN/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC"
@@ -104,8 +110,6 @@ jobs:
       - name: Refresh the draft release for this channel
         env:
           GH_TOKEN: ${{ github.token }}
-          CHANNEL: ${{ inputs.channel }}
-          REF: ${{ inputs.reseam_ref }}
         run: |
           # Exactly two drafts exist: reseam-cli-stable and reseam-cli-dev. A run swaps the CLI inside its draft;
           # it never creates a second draft for the same channel.
