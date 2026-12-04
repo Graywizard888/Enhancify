@@ -21,9 +21,9 @@ on:
         required: true
         default: "v1.2.1"
       api_level:
-        description: "Android API level the binary targets (Termux minimum is 24)"
+        description: "Android API level the binary targets (26+: the engine needs mallopt)"
         required: true
-        default: "24"
+        default: "26"
 
 permissions:
   contents: write
@@ -34,7 +34,7 @@ env:
   # Manual runs use the inputs; pull_request runs (which test this workflow) use the defaults.
   CHANNEL: ${{ inputs.channel || 'stable' }}
   REF: ${{ inputs.reseam_ref || 'v1.2.1' }}
-  API_LEVEL: ${{ inputs.api_level || '24' }}
+  API_LEVEL: ${{ inputs.api_level || '26' }}
 
 jobs:
   build:
