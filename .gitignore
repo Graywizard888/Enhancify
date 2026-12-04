@@ -9,3 +9,4 @@
 !system/**
 !utils/ZipAlign.jar
 !utils/src/**
+!.github/**

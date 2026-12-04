@@ -1,0 +1,134 @@
+name: Build Reseam CLI (Android arm64)
+
+# Builds the Reseam CLI from source for Termux/Shellterm (aarch64-linux-android) and attaches it to a DRAFT release.
+# The upstream project only ships Linux/Windows x64 CLIs. Its Android code path expects to run inside an app's ART
+# runtime, so this workflow builds the CLI with the desktop (in-process JVM) runtime instead: it loads libjvm from the
+# Java installed in Termux (pkg install openjdk-17/21/25), exactly like the desktop CLI does.
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Which draft release to refresh: stable (a release tag) or dev (the engine's main branch)"
+        required: true
+        type: choice
+        options: [stable, dev]
+        default: stable
+      reseam_ref:
+        description: "Engine tag (stable, e.g. v1.2.1; must be >= the engine line the patch bundle was built with) or branch (dev, default main)"
+        required: true
+        default: "v1.2.1"
+      api_level:
+        description: "Android API level the binary targets (Termux minimum is 24)"
+        required: true
+        default: "24"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  TARGET: aarch64-linux-android
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out the Reseam engine
+        run: git clone --depth 1 --branch "${{ inputs.reseam_ref }}" https://github.com/Reseam/reseam.git reseam
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install the pinned Rust toolchain and Android target
+        working-directory: reseam
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add "$TARGET"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            reseam/target
+          key: reseam-${{ inputs.reseam_ref }}-${{ runner.os }}
+          restore-keys: reseam-
+
+      - name: Install the pinned BoltFFI generator
+        working-directory: reseam
+        run: cargo install boltffi_cli --version "=$(cat .boltffi-version)" --locked
+
+      - name: Use the desktop runtime on Android
+        working-directory: reseam
+        run: |
+          # The engine treats target_os = "android" as "running inside an app (ART)". On Termux the process is a plain
+          # CLI that starts a JVM, which is the desktop path, so make the Android-only conditions never match.
+          grep -rliE 'target_os' crates/patcher | xargs sed -i -E \
+            -e 's/target_os = "android"/target_os = "reseam-art"/g' \
+            -e 's/(CARGO_CFG_TARGET_OS"\)\? ?)(!=|==) "android"/\1\2 "reseam-art"/g'
+          ! grep -rn '"android"' crates/patcher
+          sed -i 's/cfg(not(any(target_os = "reseam-art", target_os = "wasi")))/cfg(not(target_os = "wasi"))/' crates/patcher/Cargo.toml
+          git diff --stat
+
+      - name: Generate the Kotlin bridge and build the patch runtime jar
+        working-directory: reseam
+        run: |
+          cargo xtask regen patch-api
+          cargo xtask runtime
+
+      - name: Build the CLI for Android
+        working-directory: reseam
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          CC="$BIN/aarch64-linux-android${{ inputs.api_level }}-clang"
+          export CC_aarch64_linux_android="$CC"
+          export AR_aarch64_linux_android="$BIN/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC"
+          cargo build --release -p reseam-cli --target "$TARGET"
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          install -m 755 reseam/target/$TARGET/release/reseam dist/reseam-android-arm64
+          "${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" dist/reseam-android-arm64 || true
+          file dist/reseam-android-arm64
+          (cd dist && sha256sum reseam-android-arm64 > reseam-android-arm64.sha256)
+
+      - name: Refresh the draft release for this channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+          REF: ${{ inputs.reseam_ref }}
+        run: |
+          # Exactly two drafts exist: reseam-cli-stable and reseam-cli-dev. A run swaps the CLI inside its draft;
+          # it never creates a second draft for the same channel.
+          TAG="reseam-cli-$CHANNEL"
+          COMMIT=$(git -C reseam rev-parse --short HEAD)
+          TITLE="Reseam CLI ($CHANNEL) - $REF @ $COMMIT (Android arm64)"
+          NOTES="Reseam engine $REF ($COMMIT) built from source for aarch64-linux-android (Termux/Shellterm). Needs Java 17+ (pkg install openjdk-17/21/25). Built from https://github.com/Reseam/reseam with the desktop runtime enabled."
+          # Drafts are not found by tag, so look them up by listing.
+          mapfile -t IDS < <(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+            -q ".[] | select(.draft and .tag_name == \"$TAG\") | .id")
+          if [ "${#IDS[@]}" -eq 0 ]; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES"
+            mapfile -t IDS < <(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+              -q ".[] | select(.draft and .tag_name == \"$TAG\") | .id")
+          fi
+          ID="${IDS[0]}"
+          for extra in "${IDS[@]:1}"; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$extra"; done
+          # Replace the old CLI files in the draft.
+          for old in $(gh api "repos/$GITHUB_REPOSITORY/releases/$ID/assets" -q '.[].id'); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$old"
+          done
+          for f in reseam-android-arm64 reseam-android-arm64.sha256; do
+            gh api --method POST -H "Content-Type: application/octet-stream" \
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$ID/assets?name=$f" --input "dist/$f" > /dev/null
+          done
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -f name="$TITLE" -f body="$NOTES" > /dev/null
