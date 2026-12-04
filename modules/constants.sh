@@ -7,6 +7,14 @@ if [ -f "$VERSION" ]; then
     source "$VERSION"
 fi
 
+# Package of the terminal app running us: Shellterm (com.gwterm) exports its app dir even under termux-compat, Termux is the fallback.
+if [ -n "$SHELLTERM_APP_DIR" ]; then
+    TERMINAL_PKG="${SHELLTERM_APP_DIR%%:*}"
+    TERMINAL_PKG="${TERMINAL_PKG##*/}"
+else
+    TERMINAL_PKG="${TERMUX_APP__PACKAGE_NAME:-com.termux}"
+fi
+
 ARCH=$(getprop ro.product.cpu.abi)
 DPI=$(getprop ro.sf.lcd_density)
 
