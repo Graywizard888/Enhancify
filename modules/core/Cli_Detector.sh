@@ -1,4 +1,4 @@
-#!/data/data/com.termux/files/usr/bin/bash
+#!/usr/bin/bash
 
 CLI_DIR="$HOME/Enhancify/assets"
 CLI_DETECTION_FILE="$HOME/Enhancify/cli_detection.json"
