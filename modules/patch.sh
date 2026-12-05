@@ -62,30 +62,58 @@ isReseamPatches() {
 buildReseamArguments() {
     local IDS_FILE
     ARGUMENTS=()
-    # The patch list may come from the repo's patches.json (names only), so the ids are always read from the bundle itself.
+    RESEAM_SKIPPED=""
+    # The patch list may come from the repo's patches.json, which can be older than the bundle (renamed patches, removed
+    # options), so ids and option keys are always read from the bundle itself, and anything it does not know is left out.
     IDS_FILE=$(mktemp) || return 1
     "$(reseamCli)" bundle list "$PATCHES_FILE" --json 2> /dev/null | reseamListToPatchesJson true > "$IDS_FILE"
     [[ -s "$IDS_FILE" ]] || echo '[]' > "$IDS_FILE"
     readarray -t ARGUMENTS < <(
         jq -nr --arg PKG_NAME "$PKG_NAME" --argjson ENABLED_PATCHES "$ENABLED_PATCHES" --slurpfile AP "$IDS_FILE" '
-            ($AP[0] | map(select(.pkgName == $PKG_NAME or .pkgName == null) | .ids // {}) | add // {}) as $IDS |
+            ($AP[0] | map(select(.pkgName == $PKG_NAME or .pkgName == null))) as $E |
+            ($E | map(.ids  // {}) | add // {}) as $IDS |
+            ($E | map(.keys // {}) | add // {}) as $KEYS |
             $ENABLED_PATCHES[] |
             select(.pkgName == $PKG_NAME) |
             .options as $OPTIONS |
             .patches[] |
             . as $PATCH_NAME |
-            ($IDS[$PATCH_NAME] // $PATCH_NAME) as $ID |
-            "--enable",
-            $ID,
-            (
-                $OPTIONS[] |
-                select(.patchName == $PATCH_NAME and .value != null) |
-                "--option",
-                ($ID + "." + .key + "=" + (.value | tostring))
-            )
+            if ($IDS[$PATCH_NAME] // null) == null then
+                "SKIPPED patch \($PATCH_NAME)"
+            else
+                $IDS[$PATCH_NAME] as $ID |
+                ($KEYS[$PATCH_NAME] // {}) as $PK |
+                "--enable",
+                $ID,
+                (
+                    $OPTIONS[] |
+                    select(.patchName == $PATCH_NAME and .value != null) |
+                    . as $O |
+                    if ($PK | has($O.key) | not) then
+                        "SKIPPED option \($PATCH_NAME): \($O.key)"
+                    elif (($O.value | tostring) == "") and (($PK[$O.key] // "") == "") then
+                        empty
+                    else
+                        "--option",
+                        ($ID + "." + $O.key + "=" + ($O.value | tostring))
+                    end
+                )
+            end
         '
     )
     rm -f "$IDS_FILE"
+
+    # "SKIPPED ..." entries are notes, not arguments.
+    local -a KEPT=()
+    local ARG
+    for ARG in "${ARGUMENTS[@]}"; do
+        if [[ "$ARG" == "SKIPPED "* ]]; then
+            RESEAM_SKIPPED+="${ARG#SKIPPED }"$'\n'
+        else
+            KEPT+=("$ARG")
+        fi
+    done
+    ARGUMENTS=("${KEPT[@]}")
 }
 
 # Reseam signs the output itself. Keep one key between runs so a patched app can be updated in place:
@@ -492,7 +520,13 @@ writeLogHeader() {
         "╠═══════════════════════════════════════════════════════════════╣" \
         "║ PATCH ARGUMENTS" \
         "╠═══════════════════════════════════════════════════════════════╣" \
-        "║ ${ARGUMENTS[*]}" \
+        "║ ${ARGUMENTS[*]}" >&"$fd"
+
+    if [[ -n "${RESEAM_SKIPPED:-}" ]]; then
+        printf '║ Left out (not in this bundle): %s\n' "${RESEAM_SKIPPED//$'\n'/; }" >&"$fd"
+    fi
+
+    printf '%s\n' \
         "╚═══════════════════════════════════════════════════════════════╝" \
         "" \
         "========================= PATCHING LOGS =========================" \
@@ -665,6 +699,9 @@ patchApp() {
     local PATCHES_ARGS=()
     if isReseamPatches; then
         buildReseamArguments
+        if [[ -n "$RESEAM_SKIPPED" ]]; then
+            notify msg "Left out, they don't exist in this Reseam bundle (the patch list is older than the bundle):\n\n$(head -n 8 <<< "$RESEAM_SKIPPED")"
+        fi
     elif [ "$ENABLE_MULTIPATCHER" = "on" ] && [ "${#MULTI_PATCHES_FILES[@]}" -gt 0 ]; then
         buildMultiPatchArguments
     else

@@ -29,8 +29,9 @@ reseamSignerKey() {
     printf '%s' "$key"
 }
 
-# stdin: `bundle list --json` output. stdout: the Enhancify patches JSON, or with `true` as the argument only the
-# per-app patch name -> id maps (used at patch time, since several patches share a display name across apps).
+# stdin: `bundle list --json` output. stdout: the Enhancify patches JSON, or with `true` as the argument only, per app,
+# the patch name -> id map and each patch's option keys with their defaults (used at patch time: several patches share a
+# display name across apps, and a patches.json from the repo can be older than the bundle).
 reseamListToPatchesJson() {
     jq -c --argjson IDS_ONLY "${1:-false}" --arg STRING "${STRING:-String}" --arg BOOLEAN "${BOOLEAN:-Boolean}" '
         def opt($pname):
@@ -76,10 +77,15 @@ reseamListToPatchesJson() {
             };
 
         def ids($pkg):
-            { "pkgName": $pkg, "ids": ( [ $P[] | select(
+            [ $P[] | select(
                 if $pkg == null then .compatibility.kind == "universal"
                 else any(.compatibility.packages // [] | .[]; .package == $pkg) end
-            ) | {(.name): .id} ] | add // {} ) };
+            ) ] as $M |
+            {
+                "pkgName": $pkg,
+                "ids": ( $M | map({(.name): .id}) | add // {} ),
+                "keys": ( $M | map({(.name): ((.options // []) | map({(.key): (.default_value.value // null)}) | add // {})}) | add // {} )
+            };
 
         if $IDS_ONLY then [ $PKGS[] | ids(.) ] + [ ids(null) ]
         else [ $PKGS[] | entry(.) ] + [ entry(null) ] end
