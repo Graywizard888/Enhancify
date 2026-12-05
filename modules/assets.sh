@@ -809,6 +809,15 @@ fetch_patches_from_gitlab() {
     return 0
 }
 
+# The Reseam CLI release can be unreachable (still a draft, offline, rate limited). Use the CLI already in assets/ then,
+# the same way a cached CLI is reused. Only for the Reseam CLI.
+reseam_local_cli_fallback() {
+    local file
+    file=$(ls -t assets/reseam-v* 2> /dev/null | head -1)
+    [ -n "$file" ] && [ -s "$file" ] || return 1
+    printf "CLI_VERSION='%s'\nCLI_URL=''\nCLI_SIZE='0'\n" "${file#assets/reseam-}" > assets/.data
+}
+
 fetch_cli_from_github() {
     local cli_repo="$1"
 
@@ -851,12 +860,16 @@ fetch_cli_from_github() {
 
     if ! jq -r --arg asset "$native_asset" "$(cli_release_jq)" response.tmp > assets/.data 2> /dev/null; then
         rm -f response.tmp
+        [ "$cli_repo" = "$RESEAM_CLI_REPO" ] && reseam_local_cli_fallback && return 0
         return 1
     fi
 
     rm -f response.tmp
     # A release without the expected file (e.g. the Reseam release is still a draft) is a failure, not an empty CLI.
-    grep -q "^CLI_URL=" assets/.data || return 1
+    if ! grep -q "^CLI_URL=" assets/.data; then
+        [ "$cli_repo" = "$RESEAM_CLI_REPO" ] && reseam_local_cli_fallback && return 0
+        return 1
+    fi
     return 0
 }
 
