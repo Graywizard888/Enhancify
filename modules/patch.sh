@@ -176,20 +176,25 @@ purgeKeystore() {
 }
 
 loadCliCapabilities() {
-    [[ ! -f "$CLI_DETECTION_FILE" ]] && cli_arg_detector >/dev/null 2>&1
+    # Re-detect when the file is missing or predates a capability key (e.g. continueonerror).
+    if [[ ! -f "$CLI_DETECTION_FILE" ]] || ! jq -e 'has("continueonerror")' "$CLI_DETECTION_FILE" >/dev/null 2>&1; then
+        cli_arg_detector >/dev/null 2>&1
+    fi
 
     if [[ -f "$CLI_DETECTION_FILE" ]]; then
         SUPPORTS_UNSIGNED=$(jq -r '.unsigned // false' "$CLI_DETECTION_FILE" 2>/dev/null || echo "false")
         SUPPORTS_RIP_LIB=$(jq -r '.riplib // false'   "$CLI_DETECTION_FILE" 2>/dev/null || echo "false")
         SUPPORTS_STRIP_LIBS=$(jq -r '.striplibs // false' "$CLI_DETECTION_FILE" 2>/dev/null || echo "false")
         SUPPORTS_BYTECODE_MODE=$(jq -r '.bytecodemode // false' "$CLI_DETECTION_FILE" 2>/dev/null || echo "false")
+        SUPPORTS_CONTINUE_ON_ERROR=$(jq -r '.continueonerror // false' "$CLI_DETECTION_FILE" 2>/dev/null || echo "false")
     else
         SUPPORTS_UNSIGNED="false"
         SUPPORTS_RIP_LIB="false"
         SUPPORTS_STRIP_LIBS="false"
         SUPPORTS_BYTECODE_MODE="false"
+        SUPPORTS_CONTINUE_ON_ERROR="false"
     fi
-    export SUPPORTS_UNSIGNED SUPPORTS_RIP_LIB SUPPORTS_STRIP_LIBS SUPPORTS_BYTECODE_MODE
+    export SUPPORTS_UNSIGNED SUPPORTS_RIP_LIB SUPPORTS_STRIP_LIBS SUPPORTS_BYTECODE_MODE SUPPORTS_CONTINUE_ON_ERROR
 }
 
 cleanupCliDetection() {
@@ -475,8 +480,8 @@ writeLogHeader() {
         "║ BYTECODE MODE ARGUMENTS" \
         "╠═══════════════════════════════════════════════════════════════╣" >&"$fd"
 
-    if (( ${#BYTECODE_MODE_ARGS[@]} )); then
-        printf '║ %s\n' "${BYTECODE_MODE_ARGS[@]}" >&"$fd"
+    if (( ${#BYTECODE_MODE_ARGS[@]} || ${#CONTINUE_ARGS[@]} )); then
+        printf '║ %s\n' "${BYTECODE_MODE_ARGS[@]}" "${CONTINUE_ARGS[@]}" >&"$fd"
     else
         printf '║ None\n' >&"$fd"
     fi
@@ -623,7 +628,7 @@ patchApp() {
         LIB_OPTIMIZE_METHOD="Native (Inbuild)"
     fi
 
-    local BYTECODE_MODE_ARGS=() BYTECODE_MODE_INFO="Disabled"
+    local BYTECODE_MODE_ARGS=() BYTECODE_MODE_INFO="Disabled" CONTINUE_ARGS=()
 
     if hasMppPatches; then
         loadCliCapabilities
@@ -633,6 +638,8 @@ patchApp() {
         else
             BYTECODE_MODE_INFO="STRIP_FAST (CLI default, no --bytecode-mode option)"
         fi
+        # Keep going when one patch fails instead of aborting the whole run (the log lists what failed).
+        [[ "$SUPPORTS_CONTINUE_ON_ERROR" == "true" ]] && CONTINUE_ARGS=("--continue-on-error")
     else
         BYTECODE_MODE_INFO="Disabled (Not Morphe Compatible source)"
     fi
@@ -726,6 +733,7 @@ patchApp() {
             "${VERIFICATION_ARGS[@]}"
             "${LIB_OPTIMIZE_ARGS[@]}"
             "${BYTECODE_MODE_ARGS[@]}"
+            "${CONTINUE_ARGS[@]}"
             "${ARGUMENTS[@]}"
             "$INPUT_PATH"
         )
