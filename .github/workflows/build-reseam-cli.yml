@@ -102,19 +102,6 @@ jobs:
           ! grep -rn '"android"' crates/patcher
           ! grep -n 'target_os = "android"' sdk/src/lib.rs sdk/src/analysis/mod.rs
           sed -i 's/cfg(not(any(target_os = "none", target_os = "wasi")))/cfg(not(target_os = "wasi"))/' crates/patcher/Cargo.toml
-
-          # The jni crate switches its JVM invocation API (JavaVM::new / with_libjvm) off on target_os = "android" and
-          # returns "Either the 'invocation' feature is not enabled or the JNI invocation API is not available on this
-          # platform". The in-process JVM needs it, so build the same jni version with that switch removed.
-          JNI_VER=$(sed -n '/^name = "jni"$/{n;s/^version = "\(.*\)"$/\1/p;q}' Cargo.lock)
-          echo "jni $JNI_VER"
-          mkdir -p third_party
-          curl -fsSL --retry 3 "https://static.crates.io/crates/jni/jni-${JNI_VER}.crate" | tar xz -C third_party
-          mv "third_party/jni-${JNI_VER}" third_party/jni
-          grep -rl 'target_os = "android"' third_party/jni | xargs sed -i 's/target_os = "android"/target_os = "none"/g'
-          ! grep -rn 'target_os = "android"' third_party/jni
-          echo 'jni = { path = "third_party/jni" }' >> Cargo.toml
-          tail -4 Cargo.toml
           git diff --stat
 
       - name: Generate the Kotlin bridge and build the patch runtime jar
@@ -128,6 +115,24 @@ jobs:
             echo "::warning::cargo xtask runtime failed (attempt $attempt), retrying"
             sleep 20
           done
+
+      - name: Build jni with the JVM invocation API on Android
+        working-directory: reseam
+        run: |
+          # Done after the patch runtime is built: the BoltFFI scan of that step trips over a vendored copy of jni.
+          # The jni crate switches its JVM invocation API (JavaVM::new / with_libjvm) off on target_os = "android" and
+          # returns "Either the 'invocation' feature is not enabled or the JNI invocation API is not available on this
+          # platform". The in-process JVM needs it, so build the same jni version with that switch removed.
+          JNI_VER=$(sed -n '/^name = "jni"$/{n;s/^version = "\(.*\)"$/\1/p;q}' Cargo.lock)
+          echo "jni $JNI_VER"
+          mkdir -p third_party
+          curl -fsSL --retry 3 "https://static.crates.io/crates/jni/jni-${JNI_VER}.crate" | tar xz -C third_party
+          mv "third_party/jni-${JNI_VER}" third_party/jni
+          grep -rl 'target_os = "android"' third_party/jni | xargs sed -i 's/target_os = "android"/target_os = "none"/g'
+          ! grep -rn 'target_os = "android"' third_party/jni
+          echo 'jni = { path = "third_party/jni" }' >> Cargo.toml
+          tail -4 Cargo.toml
+          git diff --stat
 
       - name: Build the CLI for Android
         working-directory: reseam
