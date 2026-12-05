@@ -1,8 +1,7 @@
 name: Build Reseam CLI (Android arm64)
 
-# Builds the Reseam CLI from source for Termux/Shellterm (aarch64-linux-android) in one run: a stable build (an engine
-# tag) and a dev build (the engine's main branch). Both binaries go into ONE draft release (reseam-cli); a later run only
-# replaces the files inside that draft, it never creates another one.
+# Builds the latest stable Reseam CLI from source for Termux/Shellterm (aarch64-linux-android) and puts it in ONE draft
+# release (reseam-cli); a later run only replaces the file inside that draft, it never creates another one.
 # The upstream project only ships Linux/Windows x64 CLIs. Its Android code path expects to run inside an app's ART
 # runtime, so this workflow builds the CLI with the desktop (in-process JVM) runtime instead: it loads libjvm from the
 # Java installed in Termux (pkg install openjdk-17/21/25), exactly like the desktop CLI does.
@@ -12,14 +11,10 @@ on:
     paths: [".github/workflows/build-reseam-cli.yml"]
   workflow_dispatch:
     inputs:
-      stable_ref:
-        description: "Engine tag for the stable build (must be >= the engine line the patch bundle was built with)"
-        required: true
-        default: "v1.2.1"
-      dev_ref:
-        description: "Engine branch or tag for the dev build"
-        required: true
-        default: "main"
+      reseam_ref:
+        description: "Engine tag to build. Empty = the latest stable tag of Reseam/reseam"
+        required: false
+        default: ""
       api_level:
         description: "Android API level the binary targets (26+: the engine needs mallopt)"
         required: true
@@ -41,25 +36,27 @@ env:
 
 jobs:
   build:
-    name: build (${{ matrix.channel }})
+    name: build
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    # A broken engine main branch must not block the stable build from being published.
-    continue-on-error: ${{ matrix.channel == 'dev' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - channel: stable
-            ref: ${{ inputs.stable_ref || 'v1.2.1' }}
-          - channel: dev
-            ref: ${{ inputs.dev_ref || 'main' }}
     steps:
+      - name: Pick the engine version
+        id: ref
+        run: |
+          REF="${{ inputs.reseam_ref }}"
+          if [ -z "$REF" ]; then
+            REF=$(git ls-remote --tags --refs https://github.com/Reseam/reseam.git 'v*' | sed 's|.*refs/tags/||' |
+              grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          fi
+          [ -n "$REF" ] || { echo "::error::no Reseam release tag found"; exit 1; }
+          echo "Building Reseam $REF"
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+
       - name: Check out the Reseam engine
         run: |
           # fetch + checkout instead of clone --branch: an annotated tag makes clone print a "not a commit" warning
           git init -q reseam
-          git -C reseam fetch -q --depth 1 https://github.com/Reseam/reseam.git "${{ matrix.ref }}"
+          git -C reseam fetch -q --depth 1 https://github.com/Reseam/reseam.git "${{ steps.ref.outputs.ref }}"
           git -C reseam -c advice.detachedHead=false checkout -q FETCH_HEAD
 
       - uses: actions/setup-java@v6
@@ -81,8 +78,8 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
             reseam/target
-          key: reseam-${{ matrix.channel }}-${{ matrix.ref }}-${{ runner.os }}
-          restore-keys: reseam-${{ matrix.channel }}-
+          key: reseam-${{ steps.ref.outputs.ref }}-${{ runner.os }}
+          restore-keys: reseam-
 
       - name: Install the pinned BoltFFI generator
         working-directory: reseam
@@ -128,30 +125,27 @@ jobs:
       - name: Package
         run: |
           mkdir -p dist
-          OUT="dist/reseam-android-arm64-${{ matrix.channel }}"
+          OUT="dist/reseam-android-arm64"
           install -m 755 reseam/target/$TARGET/release/reseam "$OUT"
           "${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" "$OUT" || true
           file "$OUT"
-          (cd dist && sha256sum "$(basename "$OUT")" > "$(basename "$OUT").sha256")
-          echo "${{ matrix.channel }}|${{ matrix.ref }}|$(git -C reseam rev-parse --short HEAD)" > dist/${{ matrix.channel }}.meta
+          (cd dist && sha256sum reseam-android-arm64 > reseam-android-arm64.sha256)
+          echo "${{ steps.ref.outputs.ref }}|$(git -C reseam rev-parse --short HEAD)" > dist/build.meta
 
       - uses: actions/upload-artifact@v7
         with:
-          name: reseam-cli-${{ matrix.channel }}
+          name: reseam-cli
           path: dist/
           if-no-files-found: error
 
   release:
     needs: build
-    # Publish whatever was built (the stable build is required in practice; dev may fail on engine main).
-    if: ${{ !cancelled() && needs.build.result != 'failure' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: reseam-cli-*
+          name: reseam-cli
           path: dist
-          merge-multiple: true
 
       - name: Refresh the single draft release
         env:
@@ -159,12 +153,9 @@ jobs:
         run: |
           ls -l dist
           TAG="reseam-cli"
-          TITLE="Reseam CLI (Android arm64)"
-          NOTES="Reseam CLI built from source for aarch64-linux-android (Termux/Shellterm). Needs Java 17+ (pkg install openjdk-17/21/25). Built from https://github.com/Reseam/reseam with the desktop runtime enabled."$'\n'
-          for m in dist/*.meta; do
-            IFS='|' read -r ch ref commit < "$m"
-            NOTES+=$'\n'"- ${ch}: ${ref} @ ${commit} (reseam-android-arm64-${ch})"
-          done
+          IFS='|' read -r ref commit < dist/build.meta
+          TITLE="Reseam CLI $ref (Android arm64)"
+          NOTES="Reseam CLI $ref ($commit) built from source for aarch64-linux-android (Termux/Shellterm). Needs Java 17+ (pkg install openjdk-17/21/25). Built from https://github.com/Reseam/reseam with the desktop runtime enabled."
           # Drafts are not found by tag (GitHub reports an "untagged-..." tag for them), so look them up by listing and
           # match on the tag or on the title prefix. Earlier runs titled their draft "Reseam CLI (stable) ...".
           find_drafts() {
@@ -184,15 +175,11 @@ jobs:
           [ "${#IDS[@]}" -gt 0 ] || { echo "::error::draft release $TAG not found"; exit 1; }
           ID="${IDS[0]}"
           for extra in "${IDS[@]:1}"; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$extra"; done
-          # Replace the files being uploaded, plus the single-binary names earlier runs used. A channel that failed to
-          # build keeps its previous file.
-          mapfile -t NEW < <(cd dist && ls reseam-android-arm64-*)
-          while read -r aid aname; do
-            case "$aname" in
-              reseam-android-arm64|reseam-android-arm64.sha256) gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$aid" ;;
-              *) for n in "${NEW[@]}"; do [ "$aname" = "$n" ] && gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$aid"; done ;;
-            esac
-          done < <(gh api "repos/$GITHUB_REPOSITORY/releases/$ID/assets" -q '.[] | "\(.id) \(.name)"')
+          # The draft holds exactly one CLI: remove every old file (including the -stable/-dev names of earlier runs).
+          for aid in $(gh api "repos/$GITHUB_REPOSITORY/releases/$ID/assets" -q '.[].id'); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$aid"
+          done
+          NEW=(reseam-android-arm64 reseam-android-arm64.sha256)
           for f in "${NEW[@]}"; do
             gh api --method POST -H "Content-Type: application/octet-stream" \
               "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$ID/assets?name=$f" --input "dist/$f" > /dev/null
