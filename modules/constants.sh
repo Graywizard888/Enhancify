@@ -1,11 +1,31 @@
 #!/usr/bin/bash
 
-STORAGE="$HOME/storage/shared/Enhancify"
-VERSION="$HOME/Enhancify/.info"
-
-if [ -f "$VERSION" ]; then
-    source "$VERSION"
+# Internal storage. ~/storage/shared is a link made by termux-setup-storage (Termux and Shellterm). A plain folder with that
+# name is not internal storage (mkdir -p without the link leaves one in the app's private home), so then the real path is
+# used, and without access to it SHARED_STORAGE stays empty and Enhancify keeps its files in its own folder.
+SHARED_STORAGE="$HOME/storage/shared"
+if [ ! -L "$SHARED_STORAGE" ]; then
+    if [ -d /storage/emulated/0 ] && [ -w /storage/emulated/0 ]; then
+        SHARED_STORAGE="/storage/emulated/0"
+    else
+        SHARED_STORAGE=""
+    fi
 fi
+if [ -n "$SHARED_STORAGE" ]; then
+    STORAGE="$SHARED_STORAGE/Enhancify"
+else
+    STORAGE="$HOME/Enhancify/storage"
+fi
+
+# The version comes from .info; without it (e.g. an archive that dropped hidden files) show "unknown", not a path.
+VERSION="unknown"
+for _info in "$HOME/Enhancify/.info" ".info"; do
+    if [ -f "$_info" ]; then
+        source "$_info"
+        break
+    fi
+done
+unset _info
 
 # Package of the terminal app running us: Shellterm (com.gwterm) exports its app dir even under termux-compat, Termux is the fallback.
 if [ -n "$SHELLTERM_APP_DIR" ]; then

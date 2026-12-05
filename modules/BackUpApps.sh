@@ -1,6 +1,11 @@
 backup_app() {
     local Apps="$HOME/Enhancify/apps"
-    local dst="$HOME/storage/shared/Enhancify/Stock"
+    local dst="$SHARED_STORAGE/Enhancify/Stock"
+
+    if [[ -z "$SHARED_STORAGE" ]]; then
+        notify msg "Internal storage is not reachable\nRun: termux-setup-storage (allow All files access)"
+        return 1
+    fi
 
     if [[ ! -d "$Apps" ]]; then
         notify msg "Apps Folder Is Empty\nDownload App and try again"

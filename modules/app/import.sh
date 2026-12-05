@@ -1,7 +1,7 @@
 #!/usr/bin/bash
 
 selectFile() {
-    internalStorage="$HOME/storage/shared"
+    internalStorage="${SHARED_STORAGE:-$HOME}"
     [ -d "$internalStorage" ] || internalStorage="$HOME"
     currentPath="$internalStorage"
     newPath=""

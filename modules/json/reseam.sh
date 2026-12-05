@@ -4,9 +4,29 @@
 # metadata through the Reseam CLI (`reseam bundle list --json`), no Java or APK needed. The result has the same shape as
 # the other sources ([{pkgName, versions, patches, options, descriptions}]).
 
+# The Reseam CLI as an absolute path. A relative path is not enough everywhere: Shellterm only starts a program of the app
+# folder through the system linker when it is given by its full path, and a relative one fails with "Permission denied".
+reseamCli() {
+    case "$CLI_FILE" in
+        /*) printf '%s' "$CLI_FILE" ;;
+        *) printf '%s/%s' "$PWD" "${CLI_FILE#./}" ;;
+    esac
+}
+
+# What the last failed Reseam CLI call printed (ANSI codes removed, last lines), for the error messages.
+RESEAM_LAST_ERROR=""
+reseamLastError() {
+    RESEAM_LAST_ERROR=$(sed 's/\x1b\[[0-9;]*m//g' "$1" 2> /dev/null | tail -n 6)
+}
+
 # The signer key the bundle declares. Used as --trust when patching, so a bundle is only ever trusted for its own signer.
 reseamSignerKey() {
-    "$1" bundle list "$2" --json 2> /dev/null | jq -r '.bundles[0].public_key // empty' 2> /dev/null
+    local err key
+    err=$(mktemp) || return 1
+    key=$("$(reseamCli)" bundle list "$PATCHES_FILE" --json 2> "$err" | jq -r '.bundles[0].public_key // empty' 2> /dev/null)
+    [[ -n "$key" ]] || reseamLastError "$err"
+    rm -f "$err"
+    printf '%s' "$key"
 }
 
 # stdin: `bundle list --json` output. stdout: the Enhancify patches JSON, or with `true` as the argument only the
@@ -81,13 +101,17 @@ parseJsonFromReseam() {
     echo 10
     _tmp=$(mktemp) || return 1
 
-    if "$CLI_FILE" bundle list "$PATCHES_FILE" --json 2> /dev/null | reseamListToPatchesJson > "$_tmp" && [[ -s "$_tmp" ]]; then
+    local _err
+    _err=$(mktemp) || return 1
+    if "$(reseamCli)" bundle list "$PATCHES_FILE" --json 2> "$_err" | reseamListToPatchesJson > "$_tmp" && [[ -s "$_tmp" ]]; then
         mv "$_tmp" "$_output_file"
         AVAILABLE_PATCHES=$(cat "$_output_file")
+        rm -f "$_err"
         echo 100
     else
-        rm -f "$_tmp"
-        notify msg "Failed to read the patches from the Reseam bundle."
+        reseamLastError "$_err"
+        rm -f "$_tmp" "$_err"
+        notify msg "Failed to read the patches from the Reseam bundle.\n\n$RESEAM_LAST_ERROR"
         return 1
     fi
 }

@@ -16,6 +16,11 @@ main() {
     setEnv ENABLE_MULTIPATCHER "off" init .config
     source .config
 
+    if [ -z "$SHARED_STORAGE" ]; then
+        command -v termux-setup-storage &> /dev/null && termux-setup-storage > /dev/null 2>&1
+        notify msg "Internal storage is not reachable.\n\nAllow \"All files access\" for this terminal app (termux-setup-storage), then restart Enhancify.\n\nUntil then files stay in $STORAGE."
+    fi
+
     mkdir -p "assets" "apps" "$STORAGE" "$STORAGE/Patched" "$STORAGE/Dependencies"
 
     [ "$ROOT_ACCESS" == true ] && MENU_ENTRY=(9 "Unmount Patched app")

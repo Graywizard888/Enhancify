@@ -64,7 +64,7 @@ buildReseamArguments() {
     ARGUMENTS=()
     # The patch list may come from the repo's patches.json (names only), so the ids are always read from the bundle itself.
     IDS_FILE=$(mktemp) || return 1
-    "$CLI_FILE" bundle list "$PATCHES_FILE" --json 2> /dev/null | reseamListToPatchesJson true > "$IDS_FILE"
+    "$(reseamCli)" bundle list "$PATCHES_FILE" --json 2> /dev/null | reseamListToPatchesJson true > "$IDS_FILE"
     [[ -s "$IDS_FILE" ]] || echo '[]' > "$IDS_FILE"
     readarray -t ARGUMENTS < <(
         jq -nr --arg PKG_NAME "$PKG_NAME" --argjson ENABLED_PATCHES "$ENABLED_PATCHES" --slurpfile AP "$IDS_FILE" '
@@ -533,9 +533,9 @@ patchApp() {
             return 1
         fi
         chmod +x "$CLI_FILE" 2> /dev/null
-        RESEAM_TRUST=$(reseamSignerKey "$CLI_FILE" "$PATCHES_FILE")
+        RESEAM_TRUST=$(reseamSignerKey)
         if [[ -z "$RESEAM_TRUST" ]]; then
-            notify msg "Could not read the signer of the Reseam bundle.\nRe-download the patches and try again."
+            notify msg "Could not read the signer of the Reseam bundle.\n\n${RESEAM_LAST_ERROR:-The Reseam CLI printed nothing.}"
             return 1
         fi
         reseamSigningArgs
@@ -705,7 +705,7 @@ patchApp() {
     if isReseamPatches; then
         PATCH_CMD=(
             env "RESEAM_JVM_HEAP=${HEAP_SIZE}m"
-            "$CLI_FILE" patch "$INPUT_PATH"
+            "$(reseamCli)" patch "$INPUT_PATH"
             --bundle "$PATCHES_FILE" --trust "$RESEAM_TRUST"
             --preset none
             "${ARGUMENTS[@]}"

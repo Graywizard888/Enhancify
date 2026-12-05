@@ -348,6 +348,10 @@ installApp() {
             sleep 1
             installAppRish
         else
+            if [ -z "$SHARED_STORAGE" ]; then
+                notify msg "Internal storage is not reachable, so the installer app could not read the patched apk.\nRun: termux-setup-storage (allow All files access) and restart Enhancify."
+                return 1
+            fi
             notify info "No Previleges Detected\n\nCopying patched $APP_NAME apk to Internal Storage..."
             CANONICAL_VER="${APP_VER//:/}"
             local final_apk_path="$STORAGE/Patched/$APP_NAME-$CANONICAL_VER-$SOURCE.apk"
