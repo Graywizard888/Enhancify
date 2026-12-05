@@ -731,7 +731,11 @@ patchApp() {
         )
     fi
 
+    local LOG_FILTER=cat
+    isReseamPatches && LOG_FILTER=reseamLogFilter
+
     "${PATCH_CMD[@]}" 2>&1 |
+        "$LOG_FILTER" |
         tee >(dd bs=64K >> "$STORAGE/patch_log.txt" 2>/dev/null) |
         "${DIALOG[@]}" \
             --ok-label 'Install & Save' \
