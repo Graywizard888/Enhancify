@@ -551,8 +551,15 @@ patchApp() {
     RESEAM_SIGNED_WITH_KEYSTORE=false
     if isReseamPatches; then
         if isSplitApk "$INPUT_EXT"; then
-            notify msg "Reseam patches need a single APK, got a split bundle (.$INPUT_EXT).\nImport or download the plain APK instead."
-            return 1
+            # Same as the other sources: merge the split bundle into one APK with APKEditor, then patch that.
+            "antisplit_$INPUT_EXT" || return 1
+            INPUT_EXT=$(getApkExtension)
+            INPUT_PATH="apps/$APP_NAME/$APP_VER.$INPUT_EXT"
+            FORMAT_INFO=$(getApkFormatInfo "$INPUT_EXT")
+            if [[ -z "$INPUT_EXT" ]] || isSplitApk "$INPUT_EXT"; then
+                notify msg "Could not merge the split bundle into a single APK.\nImport or download the plain APK instead."
+                return 1
+            fi
         fi
         if [ "$ENABLE_MULTIPATCHER" = "on" ] && [ "${#MULTI_SOURCES[@]}" -gt 1 ]; then
             notify msg "Reseam (.reseam) bundles can't be combined in the multi patcher.\nTurn it off or pick another source."

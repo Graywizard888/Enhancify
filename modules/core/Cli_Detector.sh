@@ -11,6 +11,15 @@ cli_arg_detector() {
         jar=$(find "$CLI_DIR" -maxdepth 1 -name "*.jar" 2>/dev/null | head -1)
     fi
 
+    # The Reseam CLI is no jar and turns split input into an .apks set, so it never does Morphe-style CLI antisplit:
+    # report nothing supported (callers then merge splits with APKEditor instead of probing a stale jar in assets/).
+    if [[ "${PATCHES_FILE:-}" == *.reseam ]]; then
+        jq -n '{unsigned: false, riplib: false, striplibs: false, bytecodemode: false, continueonerror: false}' > "$CLI_DETECTION_FILE"
+        export SUPPORTS_UNSIGNED="false" SUPPORTS_RIP_LIB="false" SUPPORTS_STRIP_LIBS="false"
+        export SUPPORTS_BYTECODE_MODE="false" SUPPORTS_CONTINUE_ON_ERROR="false"
+        return 0
+    fi
+
     local unsigned="false"
     local riplib="false"
     local striplibs="false"
