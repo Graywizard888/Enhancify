@@ -182,12 +182,14 @@ loadCliCapabilities() {
         SUPPORTS_UNSIGNED=$(jq -r '.unsigned // false' "$CLI_DETECTION_FILE" 2>/dev/null || echo "false")
         SUPPORTS_RIP_LIB=$(jq -r '.riplib // false'   "$CLI_DETECTION_FILE" 2>/dev/null || echo "false")
         SUPPORTS_STRIP_LIBS=$(jq -r '.striplibs // false' "$CLI_DETECTION_FILE" 2>/dev/null || echo "false")
+        SUPPORTS_BYTECODE_MODE=$(jq -r '.bytecodemode // false' "$CLI_DETECTION_FILE" 2>/dev/null || echo "false")
     else
         SUPPORTS_UNSIGNED="false"
         SUPPORTS_RIP_LIB="false"
         SUPPORTS_STRIP_LIBS="false"
+        SUPPORTS_BYTECODE_MODE="false"
     fi
-    export SUPPORTS_UNSIGNED SUPPORTS_RIP_LIB SUPPORTS_STRIP_LIBS
+    export SUPPORTS_UNSIGNED SUPPORTS_RIP_LIB SUPPORTS_STRIP_LIBS SUPPORTS_BYTECODE_MODE
 }
 
 cleanupCliDetection() {
@@ -624,8 +626,13 @@ patchApp() {
     local BYTECODE_MODE_ARGS=() BYTECODE_MODE_INFO="Disabled"
 
     if hasMppPatches; then
-        BYTECODE_MODE_ARGS=("--bytecode-mode=STRIP_FAST")
-        BYTECODE_MODE_INFO="STRIP_FAST ($GC_TYPE)"
+        loadCliCapabilities
+        if [[ "$SUPPORTS_BYTECODE_MODE" == "true" ]]; then
+            BYTECODE_MODE_ARGS=("--bytecode-mode=STRIP_FAST")
+            BYTECODE_MODE_INFO="STRIP_FAST ($GC_TYPE)"
+        else
+            BYTECODE_MODE_INFO="STRIP_FAST (CLI default, no --bytecode-mode option)"
+        fi
     else
         BYTECODE_MODE_INFO="Disabled (Not Morphe Compatible source)"
     fi

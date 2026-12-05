@@ -198,7 +198,7 @@ parseJsonFromCLI() {
         DESCRIPTION="${DESCRIPTION//$'\n'/ }"
         [[ -z "$DESCRIPTION" ]] && DESCRIPTION="No description available"
 
-        PATCH=$(sed '/^Name:/d;/^Enabled:/d;/^Description:/d' <<< "$PATCH")
+        PATCH=$(sed '/^Index:/d;/^Name:/d;/^Enabled:/d;/^Description:/d' <<< "$PATCH")
 
         if grep -q '^Compatible packages:' <<< "$PATCH"; then
             readarray -t COMP_PKGS < <(

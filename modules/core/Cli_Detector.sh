@@ -5,17 +5,23 @@ CLI_DETECTION_FILE="$HOME/Enhancify/cli_detection.json"
 
 cli_arg_detector() {
     local jar
-    jar=$(find "$CLI_DIR" -maxdepth 1 -name "*.jar" 2>/dev/null | head -1)
+    if [[ "${CLI_FILE:-}" == *.jar && -f "$CLI_FILE" ]]; then
+        jar="$CLI_FILE"
+    else
+        jar=$(find "$CLI_DIR" -maxdepth 1 -name "*.jar" 2>/dev/null | head -1)
+    fi
 
     local unsigned="false"
     local riplib="false"
     local striplibs="false"
+    local bytecodemode="false"
 
     if [[ ! -f "$jar" ]]; then
-        jq -n '{unsigned: false, riplib: false, striplibs: false}' > "$CLI_DETECTION_FILE"
+        jq -n '{unsigned: false, riplib: false, striplibs: false, bytecodemode: false}' > "$CLI_DETECTION_FILE"
         export SUPPORTS_UNSIGNED="false"
         export SUPPORTS_RIP_LIB="false"
         export SUPPORTS_STRIP_LIBS="false"
+        export SUPPORTS_BYTECODE_MODE="false"
         return 1
     fi
 
@@ -25,16 +31,20 @@ cli_arg_detector() {
     echo "$output" | grep -qi "\-\-unsigned" && unsigned="true"
     echo "$output" | grep -qi "\-\-rip-lib" && riplib="true"
     echo "$output" | grep -qi "\-\-striplibs" && striplibs="true"
+    # Morphe CLI 2.5.0-dev.3 and newer dropped --bytecode-mode (STRIP_FAST is the only mode), and reject it as unknown.
+    echo "$output" | grep -qi "\-\-bytecode-mode" && bytecodemode="true"
 
     jq -n \
         --argjson unsigned "$unsigned" \
         --argjson riplib "$riplib" \
         --argjson striplibs "$striplibs" \
-        '{unsigned: $unsigned, riplib: $riplib, striplibs: $striplibs}' > "$CLI_DETECTION_FILE"
+        --argjson bytecodemode "$bytecodemode" \
+        '{unsigned: $unsigned, riplib: $riplib, striplibs: $striplibs, bytecodemode: $bytecodemode}' > "$CLI_DETECTION_FILE"
 
     export SUPPORTS_UNSIGNED="$unsigned"
     export SUPPORTS_RIP_LIB="$riplib"
     export SUPPORTS_STRIP_LIBS="$striplibs"
+    export SUPPORTS_BYTECODE_MODE="$bytecodemode"
 
     return 0
 }
