@@ -27,7 +27,7 @@ reseamJavaHome() {
     [ -e "$JAVA_BIN/lib/server/libjvm.so" ] && printf '%s' "$JAVA_BIN"
 }
 
-# Tidies the Reseam CLI output before it is shown and logged: drops colour codes, trims the repeated
+# Tidies the Reseam CLI output before it is shown and logged: drops colour codes and leading timestamps, trims the repeated
 # "patch{patch=...}:" prefixes and folds the per-patch "patch skipped" warnings into one summary line each.
 reseamLogFilter() {
     awk '
@@ -39,6 +39,7 @@ reseamLogFilter() {
             next
         }
         {
+            sub(/^[0-9]+-[0-9]+-[0-9]+T[0-9:.]+Z +/, "")
             sub(/patch\{patch=[^}]*\}: /, "")
             gsub(/rvx-patches\/app\.morphe\.patches\./, "")
             print
