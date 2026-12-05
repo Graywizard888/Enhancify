@@ -67,8 +67,12 @@ jobs:
       - name: Install the pinned Rust toolchain and Android target
         working-directory: reseam
         run: |
-          rustup toolchain install
-          rustup target add "$TARGET"
+          # Install the pinned toolchain explicitly and select it through the environment: relying on the toolchain file
+          # makes rustup warn about an "implicit override"/auto-install.
+          CHANNEL=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$CHANNEL" --profile minimal
+          echo "RUSTUP_TOOLCHAIN=$CHANNEL" >> "$GITHUB_ENV"
+          RUSTUP_TOOLCHAIN="$CHANNEL" rustup target add "$TARGET"
 
       - uses: actions/cache@v6
         with:
@@ -89,14 +93,15 @@ jobs:
         working-directory: reseam
         run: |
           # The engine treats target_os = "android" as "running inside an app (ART)". On Termux the process is a plain
-          # CLI that starts a JVM, which is the desktop path, so make the Android-only conditions never match.
+          # CLI that starts a JVM, which is the desktop path, so make the Android-only conditions never match
+          # ("none" is a valid target_os value that no real target has, so rustc's cfg check stays quiet).
           # (sdk/src/memory.rs and metrics.rs keep "android": they are about the OS, not the runtime.)
           { grep -rliE 'target_os' crates/patcher; echo sdk/src/lib.rs; echo sdk/src/analysis/mod.rs; } | xargs sed -i -E \
-            -e 's/target_os = "android"/target_os = "reseam-art"/g' \
-            -e 's/(CARGO_CFG_TARGET_OS"\)\? ?)(!=|==) "android"/\1\2 "reseam-art"/g'
+            -e 's/target_os = "android"/target_os = "none"/g' \
+            -e 's/(CARGO_CFG_TARGET_OS"\)\? ?)(!=|==) "android"/\1\2 "none"/g'
           ! grep -rn '"android"' crates/patcher
           ! grep -n 'target_os = "android"' sdk/src/lib.rs sdk/src/analysis/mod.rs
-          sed -i 's/cfg(not(any(target_os = "reseam-art", target_os = "wasi")))/cfg(not(target_os = "wasi"))/' crates/patcher/Cargo.toml
+          sed -i 's/cfg(not(any(target_os = "none", target_os = "wasi")))/cfg(not(target_os = "wasi"))/' crates/patcher/Cargo.toml
           git diff --stat
 
       - name: Generate the Kotlin bridge and build the patch runtime jar
