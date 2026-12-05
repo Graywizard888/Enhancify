@@ -8,7 +8,7 @@ installApp() {
         local apk_path="apps/$APP_NAME/$APP_VER-$SOURCE.apk"
         local signed_apk_path="apps/$APP_NAME/$APP_VER-$SOURCE.apk"
 
-        if [ "$Use_CUSTOM_KEYSTORE" == on ]; then
+        if [ "$Use_CUSTOM_KEYSTORE" == on ] && [ "${RESEAM_SIGNED_WITH_KEYSTORE:-false}" != true ]; then
             # Prefer the Java aligner (utils/src/ZipAlign.java): it runs wherever Java does. The bundled native zipalign is a
             # static binary that Android refuses to start from the app folder in some terminals (e.g. Shellterm).
             local zipalign_jar="$HOME/Enhancify/utils/ZipAlign.jar"
@@ -42,7 +42,7 @@ installApp() {
             fi
         fi
 
-        if [ "$Use_CUSTOM_KEYSTORE" == on ]; then
+        if [ "$Use_CUSTOM_KEYSTORE" == on ] && [ "${RESEAM_SIGNED_WITH_KEYSTORE:-false}" != true ]; then
             notify info "Preparing To Sign with custom keystore..."
             sleep 1
 

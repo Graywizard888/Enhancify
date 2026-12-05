@@ -92,6 +92,25 @@ buildReseamArguments() {
 # the first run lets the CLI create it next to the output, then it is moved to the storage folder.
 reseamSigningArgs() {
     RESEAM_SIGN_ARGS=()
+    RESEAM_SIGNED_WITH_KEYSTORE=false
+    RESEAM_KEYSTORE_NAME="" RESEAM_KEYSTORE_PASS=""
+    # A custom PKCS#12 keystore holding an ECDSA P-256 key (all the Reseam CLI takes) is used when one is imported and
+    # enabled; any other keystore (JKS, RSA keys, ...) keeps going through the apksigner step in installApp, and with
+    # none the CLI makes its own key.
+    local ks_file ks_json="$CUSTOM_KEYSTORE_DIR/keystore.json"
+    if [[ "$Use_CUSTOM_KEYSTORE" == on && -f "$ks_json" ]]; then
+        ks_file=$(find "$CUSTOM_KEYSTORE_DIR" -maxdepth 1 -type f \( -name '*.p12' -o -name '*.pfx' \) 2> /dev/null | head -n1)
+        if [[ -n "$ks_file" ]]; then
+            RESEAM_KEYSTORE_NAME=$(basename "$ks_file")
+            RESEAM_KEYSTORE_PASS=$(jq -r --arg f "$RESEAM_KEYSTORE_NAME" '.[$f].keystore_password // ""' "$ks_json" 2> /dev/null)
+            if [[ -n "$RESEAM_KEYSTORE_PASS" ]] && keytool -list -v -keystore "$ks_file" -storepass "$RESEAM_KEYSTORE_PASS" 2> /dev/null | grep -qE '256-bit EC|secp256r1|prime256v1'; then
+                RESEAM_SIGN_ARGS=(--keystore "$ks_file")
+                RESEAM_SIGNED_WITH_KEYSTORE=true
+                return 0
+            fi
+            RESEAM_KEYSTORE_NAME=""
+        fi
+    fi
     if [[ -f "$STORAGE/reseam.pk8" && -f "$STORAGE/reseam.der" ]]; then
         RESEAM_SIGN_ARGS=(--key "$STORAGE/reseam.pk8" --cert "$STORAGE/reseam.der")
     fi
@@ -99,6 +118,7 @@ reseamSigningArgs() {
 
 keepReseamSigningKey() {
     local out_dir key cert
+    [[ "$RESEAM_SIGNED_WITH_KEYSTORE" == true ]] && return 0
     [[ -f "$STORAGE/reseam.pk8" && -f "$STORAGE/reseam.der" ]] && return 0
     out_dir=$(dirname "$OUTPUT_PATH")
     for key in "$out_dir"/*.pk8; do
@@ -528,6 +548,7 @@ patchApp() {
     fi
 
     local RESEAM_TRUST="" RESEAM_SIGN_ARGS=()
+    RESEAM_SIGNED_WITH_KEYSTORE=false
     if isReseamPatches; then
         if isSplitApk "$INPUT_EXT"; then
             notify msg "Reseam patches need a single APK, got a split bundle (.$INPUT_EXT).\nImport or download the plain APK instead."
@@ -646,7 +667,11 @@ patchApp() {
 
     local SIGNING_ARGS=() SIGNING_INFO
     if isReseamPatches; then
-        SIGNING_INFO="Reseam CLI (key kept in storage)"
+        if [[ "$RESEAM_SIGNED_WITH_KEYSTORE" == true ]]; then
+            SIGNING_INFO="Reseam CLI (custom keystore: $RESEAM_KEYSTORE_NAME)"
+        else
+            SIGNING_INFO="Reseam CLI (key kept in storage)"
+        fi
     elif shouldUseCliOverride && [[ "$SUPPORTS_UNSIGNED" == "true" ]] && hasCustomKeystore; then
         SIGNING_ARGS=("--unsigned")
         SIGNING_INFO="Unsigned (Custom keystore will be used)"
@@ -712,6 +737,7 @@ patchApp() {
     if isReseamPatches; then
         local RESEAM_JAVA_HOME
         RESEAM_JAVA_HOME="$(reseamJavaHome)" && RESEAM_JAVA_ENV=("JAVA_HOME=$RESEAM_JAVA_HOME")
+        [[ "$RESEAM_SIGNED_WITH_KEYSTORE" == true ]] && RESEAM_JAVA_ENV+=("RESEAM_KEYSTORE_PASSWORD=$RESEAM_KEYSTORE_PASS")
         PATCH_CMD=(
             env "RESEAM_JVM_HEAP=${HEAP_SIZE}m" "${RESEAM_JAVA_ENV[@]}"
             "$(reseamCli)" patch "$INPUT_PATH"
@@ -754,6 +780,7 @@ patchApp() {
 
     EXIT_CODE=$?
     tput civis
+    RESEAM_KEYSTORE_PASS=""
 
     if [[ $EXIT_CODE -eq 3 ]]; then
         termux-open --send "$STORAGE/patch_log.txt"
