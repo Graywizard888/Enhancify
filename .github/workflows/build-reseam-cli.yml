@@ -155,7 +155,7 @@ jobs:
           }
           mapfile -t IDS < <(find_drafts)
           if [ "${#IDS[@]}" -eq 0 ]; then
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES"
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --prerelease --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES"
             # A new draft can take a few seconds to show up in the list.
             for _ in 1 2 3 4 5 6 7 8; do
               mapfile -t IDS < <(find_drafts)
@@ -166,6 +166,7 @@ jobs:
           [ "${#IDS[@]}" -gt 0 ] || { echo "::error::draft release $TAG not found"; exit 1; }
           ID="${IDS[0]}"
           for extra in "${IDS[@]:1}"; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$extra"; done
+          # Marked a pre-release so that, once published, it can never be GitHub's "latest" Enhancify release.
           # The draft holds exactly one CLI: remove every old file (including the -stable/-dev names of earlier runs).
           for aid in $(gh api "repos/$GITHUB_REPOSITORY/releases/$ID/assets" -q '.[].id'); do
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$aid"
@@ -175,4 +176,4 @@ jobs:
             gh api --method POST -H "Content-Type: application/octet-stream" \
               "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$ID/assets?name=$f" --input "dist/$f" > /dev/null
           done
-          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -f name="$TITLE" -f body="$NOTES" > /dev/null
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -f name="$TITLE" -f body="$NOTES" -F prerelease=true > /dev/null

@@ -13,19 +13,12 @@ fi
 
 SRC="$HOME/Enhancify"
 
-# Latest stable Enhancify release for self-update. The repository also hosts the Reseam CLI release (tag reseam-cli),
-# which is not an app version and could end up as GitHub's "latest" once published. Only tags that look like an app version
-# (v6.7.0) count. GitHub's own "latest" is used first; if that is not an app version, the newest release whose tag is one
-# is taken (drafts and pre-releases skipped), so the choice never depends on where the release sits in the list.
+# Latest stable Enhancify release for self-update: GitHub's own "latest" release (never a draft or pre-release, and no
+# listing or paging involved). The Reseam CLI release in this repository is published as a pre-release, so it can never be
+# "latest"; as a second guard the tag must still look like an app version (v6.7.0). Empty when there is none or the API fails.
 latestEnhancifyTag() {
-    local tag
-    tag=$(curl -s "$@" 'https://api.github.com/repos/Graywizard888/Enhancify/releases/latest' 2> /dev/null |
-        jq -r 'select((.draft | not) and (.prerelease | not)) | .tag_name | select(test("^v[0-9]+(\\.[0-9]+)+$"))' 2> /dev/null)
-    if [ -z "$tag" ]; then
-        tag=$(curl -s "$@" 'https://api.github.com/repos/Graywizard888/Enhancify/releases?per_page=100' 2> /dev/null |
-            jq -r '[.[]? | select((.draft | not) and (.prerelease | not) and (.tag_name | test("^v[0-9]+(\\.[0-9]+)+$")))][0].tag_name // empty' 2> /dev/null)
-    fi
-    echo "$tag"
+    curl -s "$@" 'https://api.github.com/repos/Graywizard888/Enhancify/releases/latest' 2> /dev/null |
+        jq -r 'select((.draft | not) and (.prerelease | not)) | .tag_name | select(test("^v[0-9]+(\\.[0-9]+)+$"))' 2> /dev/null
 }
 
 RED='\033[0;31m'
