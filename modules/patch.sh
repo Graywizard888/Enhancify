@@ -54,6 +54,62 @@ shouldUseCliOverride() {
     [[ "$CLI_RIPLIB_ANTISPLIT" == "on" ]]
 }
 
+isReseamPatches() {
+    [[ "${PATCHES_FILE##*.}" == "reseam" ]]
+}
+
+# Reseam patch arguments: patches are named by id (several apps share a display name), one --option per set value.
+buildReseamArguments() {
+    local IDS_FILE
+    ARGUMENTS=()
+    # The patch list may come from the repo's patches.json (names only), so the ids are always read from the bundle itself.
+    IDS_FILE=$(mktemp) || return 1
+    "$CLI_FILE" bundle list "$PATCHES_FILE" --json 2> /dev/null | reseamListToPatchesJson true > "$IDS_FILE"
+    [[ -s "$IDS_FILE" ]] || echo '[]' > "$IDS_FILE"
+    readarray -t ARGUMENTS < <(
+        jq -nr --arg PKG_NAME "$PKG_NAME" --argjson ENABLED_PATCHES "$ENABLED_PATCHES" --slurpfile AP "$IDS_FILE" '
+            ($AP[0] | map(select(.pkgName == $PKG_NAME or .pkgName == null) | .ids // {}) | add // {}) as $IDS |
+            $ENABLED_PATCHES[] |
+            select(.pkgName == $PKG_NAME) |
+            .options as $OPTIONS |
+            .patches[] |
+            . as $PATCH_NAME |
+            ($IDS[$PATCH_NAME] // $PATCH_NAME) as $ID |
+            "--enable",
+            $ID,
+            (
+                $OPTIONS[] |
+                select(.patchName == $PATCH_NAME and .value != null) |
+                "--option",
+                ($ID + "." + .key + "=" + (.value | tostring))
+            )
+        '
+    )
+    rm -f "$IDS_FILE"
+}
+
+# Reseam signs the output itself. Keep one key between runs so a patched app can be updated in place:
+# the first run lets the CLI create it next to the output, then it is moved to the storage folder.
+reseamSigningArgs() {
+    RESEAM_SIGN_ARGS=()
+    if [[ -f "$STORAGE/reseam.pk8" && -f "$STORAGE/reseam.der" ]]; then
+        RESEAM_SIGN_ARGS=(--key "$STORAGE/reseam.pk8" --cert "$STORAGE/reseam.der")
+    fi
+}
+
+keepReseamSigningKey() {
+    local out_dir key cert
+    [[ -f "$STORAGE/reseam.pk8" && -f "$STORAGE/reseam.der" ]] && return 0
+    out_dir=$(dirname "$OUTPUT_PATH")
+    for key in "$out_dir"/*.pk8; do
+        cert="${key%.pk8}.der"
+        [[ -f "$key" && -f "$cert" ]] || continue
+        mv -f "$key" "$STORAGE/reseam.pk8" && mv -f "$cert" "$STORAGE/reseam.der"
+        chmod 600 "$STORAGE/reseam.pk8" "$STORAGE/reseam.der" 2> /dev/null
+        return 0
+    done
+}
+
 hasCustomKeystore() {
     [[ -d "$CUSTOM_KEYSTORE_DIR" ]]
 }
@@ -464,6 +520,25 @@ patchApp() {
         return 1
     fi
 
+    local RESEAM_TRUST="" RESEAM_SIGN_ARGS=()
+    if isReseamPatches; then
+        if isSplitApk "$INPUT_EXT"; then
+            notify msg "Reseam patches need a single APK, got a split bundle (.$INPUT_EXT).\nImport or download the plain APK instead."
+            return 1
+        fi
+        if [ "$ENABLE_MULTIPATCHER" = "on" ] && [ "${#MULTI_SOURCES[@]}" -gt 1 ]; then
+            notify msg "Reseam (.reseam) bundles can't be combined in the multi patcher.\nTurn it off or pick another source."
+            return 1
+        fi
+        chmod +x "$CLI_FILE" 2> /dev/null
+        RESEAM_TRUST=$(reseamSignerKey "$CLI_FILE" "$PATCHES_FILE")
+        if [[ -z "$RESEAM_TRUST" ]]; then
+            notify msg "Could not read the signer of the Reseam bundle.\nRe-download the patches and try again."
+            return 1
+        fi
+        reseamSigningArgs
+    fi
+
     purgeKeystore
 
     initSystemInfo
@@ -518,7 +593,16 @@ patchApp() {
     local DEVICE_ARCH="$_SYS_DEVICE_ARCH"
     local LIB_OPTIMIZE_ARGS=() LIB_OPTIMIZE_INFO="Disabled" LIB_OPTIMIZE_METHOD="None"
 
-    if shouldUseCliOverride; then
+    if isReseamPatches; then
+        if shouldUseCliOverride; then
+            LIB_OPTIMIZE_ARGS=(--abi "$DEVICE_ARCH")
+            LIB_OPTIMIZE_INFO="CLI Override: Enabled (Keeping $DEVICE_ARCH)"
+            LIB_OPTIMIZE_METHOD="--abi"
+        else
+            LIB_OPTIMIZE_INFO="Optimize Libs: $DEVICE_ARCH"
+            LIB_OPTIMIZE_METHOD="Native (Inbuild)"
+        fi
+    elif shouldUseCliOverride; then
         loadCliCapabilities
 
         if [[ "$SUPPORTS_STRIP_LIBS" == "true" ]]; then
@@ -547,7 +631,9 @@ patchApp() {
     fi
 
     local SIGNING_ARGS=() SIGNING_INFO
-    if shouldUseCliOverride && [[ "$SUPPORTS_UNSIGNED" == "true" ]] && hasCustomKeystore; then
+    if isReseamPatches; then
+        SIGNING_INFO="Reseam CLI (key kept in storage)"
+    elif shouldUseCliOverride && [[ "$SUPPORTS_UNSIGNED" == "true" ]] && hasCustomKeystore; then
         SIGNING_ARGS=("--unsigned")
         SIGNING_INFO="Unsigned (Custom keystore will be used)"
     else
@@ -570,7 +656,9 @@ patchApp() {
     fi
 
     local PATCHES_ARGS=()
-    if [ "$ENABLE_MULTIPATCHER" = "on" ] && [ "${#MULTI_PATCHES_FILES[@]}" -gt 0 ]; then
+    if isReseamPatches; then
+        buildReseamArguments
+    elif [ "$ENABLE_MULTIPATCHER" = "on" ] && [ "${#MULTI_PATCHES_FILES[@]}" -gt 0 ]; then
         buildMultiPatchArguments
     else
         readarray -t ARGUMENTS < <(
@@ -606,18 +694,35 @@ patchApp() {
 
     writeLogHeader "$STORAGE/patch_log.txt"
 
-    java \
-        "${JAVA_ARGS[@]}" \
-        -jar "$CLI_FILE" patch \
-        --force --exclusive \
-        "${PATCHES_ARGS[@]}" \
-        --out="$OUTPUT_PATH" \
-        --unsigned \
-        "${VERIFICATION_ARGS[@]}" \
-        "${LIB_OPTIMIZE_ARGS[@]}" \
-        "${BYTECODE_MODE_ARGS[@]}" \
-        "${ARGUMENTS[@]}" \
-        "$INPUT_PATH" 2>&1 |
+    local -a PATCH_CMD
+    if isReseamPatches; then
+        PATCH_CMD=(
+            env "RESEAM_JVM_HEAP=${HEAP_SIZE}m"
+            "$CLI_FILE" patch "$INPUT_PATH"
+            --bundle "$PATCHES_FILE" --trust "$RESEAM_TRUST"
+            --preset none
+            "${ARGUMENTS[@]}"
+            "${LIB_OPTIMIZE_ARGS[@]}"
+            "${RESEAM_SIGN_ARGS[@]}"
+            --output "$OUTPUT_PATH"
+        )
+    else
+        PATCH_CMD=(
+            java "${JAVA_ARGS[@]}"
+            -jar "$CLI_FILE" patch
+            --force --exclusive
+            "${PATCHES_ARGS[@]}"
+            --out="$OUTPUT_PATH"
+            --unsigned
+            "${VERIFICATION_ARGS[@]}"
+            "${LIB_OPTIMIZE_ARGS[@]}"
+            "${BYTECODE_MODE_ARGS[@]}"
+            "${ARGUMENTS[@]}"
+            "$INPUT_PATH"
+        )
+    fi
+
+    "${PATCH_CMD[@]}" 2>&1 |
         tee >(dd bs=64K >> "$STORAGE/patch_log.txt" 2>/dev/null) |
         "${DIALOG[@]}" \
             --ok-label 'Install & Save' \
@@ -650,6 +755,8 @@ patchApp() {
         cleanupCliDetection
         return 1
     fi
+
+    isReseamPatches && keepReseamSigningKey
 
     PATCH_SUCCESS=1
     cleanupCliDetection

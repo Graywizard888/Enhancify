@@ -1120,11 +1120,6 @@ fetchAssets() {
 
     ensureCliExecutable
 
-    if [ "$PATCHES_EXT" = "reseam" ]; then
-        notify msg "Reseam patches (.reseam) and the Reseam CLI ($CLI_VERSION) were downloaded.\n\nApplying .reseam patches from Enhancify is not supported yet."
-        return 1
-    fi
-
     ASSETS_FETCHED=true
 
     parsePatchesJson || return 1
