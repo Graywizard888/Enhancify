@@ -22,7 +22,13 @@ reseamListToPatchesJson() {
                 "required":    (.required // false),
                 "type":        (if .option_type == "bool" then $BOOLEAN else $STRING end),
                 "default":     (.default_value.value // null),
-                "values":      ((.valid_values // ((.presets // []) | map(.value.value | tostring)) ) // [])
+                "values":      (
+                    if ((.presets // []) | length) > 0 then
+                        (.presets | map("\(.value.value) (\(.label))"))
+                    else
+                        (.valid_values // [])
+                    end
+                )
             };
 
         [.patches[] | select(.hidden | not)] as $P |
