@@ -251,7 +251,7 @@ addCustomKeystore() {
         fi
     fi
 
-    internalStorage="${SHARED_STORAGE:-$HOME/storage/shared}"
+    internalStorage="$HOME/storage/shared"
     [ -d "$internalStorage" ] || internalStorage="$HOME"
     currentPath="$internalStorage"
     newPath=""
