@@ -137,21 +137,7 @@ jobs:
           (cd dist && sha256sum reseam-android-arm64 > reseam-android-arm64.sha256)
           echo "${{ steps.ref.outputs.ref }}|$(git -C reseam rev-parse --short HEAD)" > dist/build.meta
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: reseam-cli
-          path: dist/
-          if-no-files-found: error
-
-  release:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: reseam-cli
-          path: dist
-
+      # The binary is uploaded only to the draft release below (no workflow artifact copy).
       - name: Refresh the single draft release
         env:
           GH_TOKEN: ${{ github.token }}
