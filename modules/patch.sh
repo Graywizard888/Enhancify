@@ -716,7 +716,7 @@ patchApp() {
             env "RESEAM_JVM_HEAP=${HEAP_SIZE}m" "${RESEAM_JAVA_ENV[@]}"
             "$(reseamCli)" patch "$INPUT_PATH"
             --bundle "$PATCHES_FILE" --trust "$RESEAM_TRUST"
-            --preset none --ignore-versions
+            --preset none --ignore-versions --leave-out-failed
             "${ARGUMENTS[@]}"
             "${LIB_OPTIMIZE_ARGS[@]}"
             "${RESEAM_SIGN_ARGS[@]}"
