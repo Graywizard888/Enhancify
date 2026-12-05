@@ -125,12 +125,14 @@ jobs:
           # platform". The in-process JVM needs it, so build the same jni version with that switch removed.
           JNI_VER=$(sed -n '/^name = "jni"$/{n;s/^version = "\(.*\)"$/\1/p;q}' Cargo.lock)
           echo "jni $JNI_VER"
-          mkdir -p third_party
-          curl -fsSL --retry 3 "https://static.crates.io/crates/jni/jni-${JNI_VER}.crate" | tar xz -C third_party
-          mv "third_party/jni-${JNI_VER}" third_party/jni
-          grep -rl 'target_os = "android"' third_party/jni | xargs sed -i 's/target_os = "android"/target_os = "none"/g'
-          ! grep -rn 'target_os = "android"' third_party/jni
-          echo 'jni = { path = "third_party/jni" }' >> Cargo.toml
+          # Kept outside the Reseam checkout: the BoltFFI macro scan walks the workspace and trips over the jni sources.
+          JNI_DIR="$RUNNER_TEMP/jni-patched"
+          mkdir -p "$JNI_DIR.src"
+          curl -fsSL --retry 3 "https://static.crates.io/crates/jni/jni-${JNI_VER}.crate" | tar xz -C "$JNI_DIR.src"
+          mv "$JNI_DIR.src/jni-${JNI_VER}" "$JNI_DIR"
+          grep -rl 'target_os = "android"' "$JNI_DIR" | xargs sed -i 's/target_os = "android"/target_os = "none"/g'
+          ! grep -rn 'target_os = "android"' "$JNI_DIR"
+          echo "jni = { path = \"$JNI_DIR\" }" >> Cargo.toml
           tail -4 Cargo.toml
           git diff --stat
 
