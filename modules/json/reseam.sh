@@ -15,6 +15,18 @@ reseamCli() {
 
 # What the last failed Reseam CLI call printed (ANSI codes removed, last lines), for the error messages.
 RESEAM_LAST_ERROR=""
+# JDK root for the Reseam CLI's in-process JVM (it loads lib/server/libjvm.so from JAVA_HOME).
+reseamJavaHome() {
+    local JAVA_BIN
+    if [ -n "${JAVA_HOME:-}" ] && [ -e "$JAVA_HOME/lib/server/libjvm.so" ]; then
+        printf '%s' "$JAVA_HOME"
+        return 0
+    fi
+    JAVA_BIN="$(readlink -f "$(command -v java)" 2>/dev/null)" || return 1
+    JAVA_BIN="${JAVA_BIN%/bin/java}"
+    [ -e "$JAVA_BIN/lib/server/libjvm.so" ] && printf '%s' "$JAVA_BIN"
+}
+
 reseamLastError() {
     RESEAM_LAST_ERROR=$(sed 's/\x1b\[[0-9;]*m//g' "$1" 2> /dev/null | tail -n 6)
 }

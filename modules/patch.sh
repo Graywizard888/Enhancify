@@ -701,10 +701,12 @@ patchApp() {
 
     writeLogHeader "$STORAGE/patch_log.txt"
 
-    local -a PATCH_CMD
+    local -a PATCH_CMD RESEAM_JAVA_ENV=()
     if isReseamPatches; then
+        local RESEAM_JAVA_HOME
+        RESEAM_JAVA_HOME="$(reseamJavaHome)" && RESEAM_JAVA_ENV=("JAVA_HOME=$RESEAM_JAVA_HOME")
         PATCH_CMD=(
-            env "RESEAM_JVM_HEAP=${HEAP_SIZE}m"
+            env "RESEAM_JVM_HEAP=${HEAP_SIZE}m" "${RESEAM_JAVA_ENV[@]}"
             "$(reseamCli)" patch "$INPUT_PATH"
             --bundle "$PATCHES_FILE" --trust "$RESEAM_TRUST"
             --preset none
