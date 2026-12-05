@@ -19,7 +19,7 @@ mountApp() {
         return 0
     fi
     if [ "$LAUNCH_APP_AFTER_MOUNT" == "on" ]; then
-        su -c "settings list secure | sed -n -e 's/\/.*//' -e 's/default_input_method=//p' | xargs pidof | xargs kill -9 && pm resolve-activity --brief $PKG_NAME | tail -n 1 | xargs am start -n && pidof com.termux | xargs kill -9" &> /dev/null
+        su -c "settings list secure | sed -n -e 's/\/.*//' -e 's/default_input_method=//p' | xargs pidof | xargs kill -9 && pm resolve-activity --brief $PKG_NAME | tail -n 1 | xargs am start -n && pidof $TERMINAL_PKG | xargs kill -9" &> /dev/null
     fi
 }
 

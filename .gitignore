@@ -7,3 +7,6 @@
 !modules/**
 !root/**
 !system/**
+!utils/ZipAlign.jar
+!utils/src/**
+!.github/**

@@ -19,8 +19,15 @@ parsePatchesJson() {
         return $?
     fi
 
+    # .reseam bundles always list their patches and options through the Reseam CLI, never from the repo's JSON (it can be older
+    # than the bundle). A list made any other way (an earlier version of Enhancify) is thrown away once.
+    if [[ "$PATCHES_FILE" == *.reseam ]] && [ -e "assets/$SOURCE/Patches-$PATCHES_VERSION.json" ] &&
+        [ ! -e "assets/$SOURCE/Patches-$PATCHES_VERSION.json.cli" ]; then
+        rm -f "assets/$SOURCE/Patches-$PATCHES_VERSION.json"
+    fi
+
     while [ ! -e "assets/$SOURCE/Patches-$PATCHES_VERSION.json" ]; do
-        if [ -n "$JSON_URL" ]; then
+        if [ -n "$JSON_URL" ] && [[ "$PATCHES_FILE" != *.reseam ]]; then
             parseJsonFromAPI
             continue
         fi

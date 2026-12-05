@@ -1,0 +1,202 @@
+name: Build Reseam CLI (Android arm64)
+
+# Builds the latest stable Reseam CLI from source for Termux/Shellterm (aarch64-linux-android) and puts it in ONE draft
+# release (reseam-cli); a later run only replaces the file inside that draft, it never creates another one.
+# The upstream project only ships Linux/Windows x64 CLIs. Its Android code path expects to run inside an app's ART
+# runtime, so this workflow builds the CLI with the desktop (in-process JVM) runtime instead: it loads libjvm from the
+# Java installed in Termux (pkg install openjdk-17/21/25), exactly like the desktop CLI does.
+
+on:
+  pull_request:
+    paths: [".github/workflows/build-reseam-cli.yml"]
+  workflow_dispatch:
+    inputs:
+      reseam_ref:
+        description: "Engine tag to build. Empty = the latest stable tag of Reseam/reseam"
+        required: false
+        default: ""
+      api_level:
+        description: "Android API level the binary targets (26+: the engine needs mallopt)"
+        required: true
+        default: "26"
+
+permissions:
+  contents: write
+
+# One run at a time: every run rewrites the same draft release.
+concurrency:
+  group: reseam-cli-draft
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  TARGET: aarch64-linux-android
+  # Manual runs use the inputs; pull_request runs (which test this workflow) use the defaults.
+  API_LEVEL: ${{ inputs.api_level || '26' }}
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Pick the engine version
+        id: ref
+        run: |
+          REF="${{ inputs.reseam_ref }}"
+          if [ -z "$REF" ]; then
+            REF=$(git ls-remote --tags --refs https://github.com/Reseam/reseam.git 'v*' | sed 's|.*refs/tags/||' |
+              grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          fi
+          [ -n "$REF" ] || { echo "::error::no Reseam release tag found"; exit 1; }
+          echo "Building Reseam $REF"
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the Reseam engine
+        run: |
+          # fetch + checkout instead of clone --branch: an annotated tag makes clone print a "not a commit" warning
+          git init -q reseam
+          git -C reseam fetch -q --depth 1 https://github.com/Reseam/reseam.git "${{ steps.ref.outputs.ref }}"
+          git -C reseam -c advice.detachedHead=false checkout -q FETCH_HEAD
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install the pinned Rust toolchain and Android target
+        working-directory: reseam
+        run: |
+          # Install the pinned toolchain explicitly and make it the default: relying on the toolchain file alone makes
+          # rustup warn about an "implicit override"/auto-install.
+          CHANNEL=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$CHANNEL" --profile minimal
+          rustup default "$CHANNEL"
+          rustup target add "$TARGET"
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            reseam/target
+          key: reseam-${{ steps.ref.outputs.ref }}-${{ runner.os }}
+          restore-keys: reseam-
+
+      - name: Install the pinned BoltFFI generator
+        working-directory: reseam
+        run: cargo install boltffi_cli --version "=$(cat .boltffi-version)" --locked
+
+      - name: Use the desktop runtime on Android
+        working-directory: reseam
+        run: |
+          # The engine treats target_os = "android" as "running inside an app (ART)". On Termux the process is a plain
+          # CLI that starts a JVM, which is the desktop path, so make the Android-only conditions never match
+          # ("none" is a valid target_os value that no real target has, so rustc's cfg check stays quiet).
+          # (sdk/src/memory.rs and metrics.rs keep "android": they are about the OS, not the runtime.)
+          { grep -rliE 'target_os' crates/patcher; echo sdk/src/lib.rs; echo sdk/src/analysis/mod.rs; } | xargs sed -i -E \
+            -e 's/target_os = "android"/target_os = "none"/g' \
+            -e 's/(CARGO_CFG_TARGET_OS"\)\? ?)(!=|==) "android"/\1\2 "none"/g'
+          ! grep -rn '"android"' crates/patcher
+          ! grep -n 'target_os = "android"' sdk/src/lib.rs sdk/src/analysis/mod.rs
+          sed -i 's/cfg(not(any(target_os = "none", target_os = "wasi")))/cfg(not(target_os = "wasi"))/' crates/patcher/Cargo.toml
+          git diff --stat
+
+      - name: Generate the Kotlin bridge and build the patch runtime jar
+        working-directory: reseam
+        run: |
+          cargo xtask regen patch-api
+          # Gradle plugin downloads occasionally fail on a first try; retry before giving up.
+          for attempt in 1 2 3; do
+            cargo xtask runtime && break
+            [ "$attempt" -eq 3 ] && exit 1
+            echo "::warning::cargo xtask runtime failed (attempt $attempt), retrying"
+            sleep 20
+          done
+
+      - name: Build jni with the JVM invocation API on Android
+        working-directory: reseam
+        run: |
+          # Done after the patch runtime is built.
+          # The jni crate switches its JVM invocation API (JavaVM::new / with_libjvm) off on target_os = "android" and
+          # returns "Either the 'invocation' feature is not enabled or the JNI invocation API is not available on this
+          # platform". The in-process JVM needs it, so build the same jni version with that switch removed.
+          JNI_VER=$(sed -n '/^name = "jni"$/{n;s/^version = "\(.*\)"$/\1/p;q}' Cargo.lock)
+          echo "jni $JNI_VER"
+          # Patched copy as a local git dependency: cargo treats it as an external crate, while a path dependency gets
+          # scanned by the BoltFFI macros, which then trip over jni's thiserror attributes.
+          JNI_DIR="$RUNNER_TEMP/jni-patched"
+          mkdir -p "$JNI_DIR.src"
+          curl -fsSL --retry 3 "https://static.crates.io/crates/jni/jni-${JNI_VER}.crate" | tar xz -C "$JNI_DIR.src"
+          mv "$JNI_DIR.src/jni-${JNI_VER}" "$JNI_DIR"
+          grep -rl 'target_os = "android"' "$JNI_DIR" | xargs sed -i 's/target_os = "android"/target_os = "none"/g'
+          ! grep -rn 'target_os = "android"' "$JNI_DIR"
+          git -C "$JNI_DIR" init -q
+          git -C "$JNI_DIR" add -A
+          git -C "$JNI_DIR" -c user.name=ci -c user.email=ci@example.invalid commit -qm "jni ${JNI_VER} with the JVM invocation API on Android"
+          echo "jni = { git = \"file://$JNI_DIR\" }" >> Cargo.toml
+          tail -4 Cargo.toml
+
+      - name: Build the CLI for Android
+        working-directory: reseam
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          CC="$BIN/aarch64-linux-android${{ env.API_LEVEL }}-clang"
+          export CC_aarch64_linux_android="$CC"
+          export AR_aarch64_linux_android="$BIN/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC"
+          cargo build --release -p reseam-cli --target "$TARGET"
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          OUT="dist/reseam-android-arm64"
+          install -m 755 reseam/target/$TARGET/release/reseam "$OUT"
+          "${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" "$OUT" || true
+          file "$OUT"
+          (cd dist && sha256sum reseam-android-arm64 > reseam-android-arm64.sha256)
+          echo "${{ steps.ref.outputs.ref }}|$(git -C reseam rev-parse --short HEAD)" > dist/build.meta
+
+      # The binary is uploaded only to the draft release below (no workflow artifact copy).
+      - name: Refresh the single draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l dist
+          TAG="reseam-cli"
+          IFS='|' read -r ref commit < dist/build.meta
+          TITLE="Reseam CLI $ref (Android arm64)"
+          NOTES="Reseam CLI $ref ($commit) built from source for aarch64-linux-android (Termux/Shellterm). Needs Java 17+ (pkg install openjdk-17/21/25). Built from https://github.com/Reseam/reseam with the desktop runtime enabled."
+          # Drafts are not found by tag (GitHub reports an "untagged-..." tag for them), so look them up by listing and
+          # match on the tag or on the title prefix. Earlier runs titled their draft "Reseam CLI (stable) ...".
+          find_drafts() {
+            gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+              -q ".[] | select(.draft == true and (.tag_name == \"$TAG\" or ((.name // \"\") | startswith(\"Reseam CLI\")))) | .id"
+          }
+          mapfile -t IDS < <(find_drafts)
+          if [ "${#IDS[@]}" -eq 0 ]; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --prerelease --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES"
+            # A new draft can take a few seconds to show up in the list.
+            for _ in 1 2 3 4 5 6 7 8; do
+              mapfile -t IDS < <(find_drafts)
+              [ "${#IDS[@]}" -gt 0 ] && break
+              sleep 5
+            done
+          fi
+          [ "${#IDS[@]}" -gt 0 ] || { echo "::error::draft release $TAG not found"; exit 1; }
+          ID="${IDS[0]}"
+          for extra in "${IDS[@]:1}"; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$extra"; done
+          # Marked a pre-release so that, once published, it can never be GitHub's "latest" Enhancify release.
+          # The draft holds exactly one CLI: remove every old file (including the -stable/-dev names of earlier runs).
+          for aid in $(gh api "repos/$GITHUB_REPOSITORY/releases/$ID/assets" -q '.[].id'); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$aid"
+          done
+          NEW=(reseam-android-arm64 reseam-android-arm64.sha256)
+          for f in "${NEW[@]}"; do
+            gh api --method POST -H "Content-Type: application/octet-stream" \
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$ID/assets?name=$f" --input "dist/$f" > /dev/null
+          done
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -f name="$TITLE" -f body="$NOTES" -F prerelease=true > /dev/null

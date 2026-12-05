@@ -7,6 +7,11 @@ parseJsonFromCLI() {
     local _tmpdir=""
     local _output_file="assets/${SOURCE}/Patches-${PATCHES_VERSION}.json"
 
+    if [[ "$EXT" = "reseam" ]]; then
+        parseJsonFromReseam
+        return $?
+    fi
+
     local _var
     for _var in CLI_FILE PATCHES_FILE SOURCE PATCHES_VERSION; do
         if [[ -z "${!_var:-}" ]]; then
@@ -193,7 +198,7 @@ parseJsonFromCLI() {
         DESCRIPTION="${DESCRIPTION//$'\n'/ }"
         [[ -z "$DESCRIPTION" ]] && DESCRIPTION="No description available"
 
-        PATCH=$(sed '/^Name:/d;/^Enabled:/d;/^Description:/d' <<< "$PATCH")
+        PATCH=$(sed '/^Index:/d;/^Name:/d;/^Enabled:/d;/^Description:/d' <<< "$PATCH")
 
         if grep -q '^Compatible packages:' <<< "$PATCH"; then
             readarray -t COMP_PKGS < <(

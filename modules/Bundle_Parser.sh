@@ -629,8 +629,12 @@ bundleParser() {
         return 1
     fi
 
-    local CLI_API_URL
-    if [ "$PATCHES_EXT" == "mpp" ]; then
+    local CLI_API_URL native_asset=""
+    if [ "$PATCHES_EXT" == "reseam" ]; then
+        # The same Reseam CLI release every time, whether or not pre-releases are enabled.
+        CLI_API_URL="https://api.github.com/repos/$RESEAM_CLI_REPO/releases/tags/$RESEAM_CLI_TAG"
+        native_asset="$RESEAM_CLI_ASSET"
+    elif [ "$PATCHES_EXT" == "mpp" ]; then
         if [ "$USE_PRE_RELEASE" == "on" ]; then
             CLI_API_URL="https://api.github.com/repos/MorpheApp/morphe-desktop/releases"
         else
@@ -650,19 +654,7 @@ bundleParser() {
     response_headers=$(<headers.tmp)
     log_github_api_request "$CLI_API_URL" "$response_headers"
 
-    if ! jq -r '
-        if type == "array" then .[0] else . end |
-        "CLI_VERSION='\''\(.tag_name)'\''",
-        (
-            .assets[] |
-            if (.name | endswith(".jar")) then
-                "CLI_URL='\''\(.browser_download_url)'\''",
-                "CLI_SIZE='\''\(.size|tostring)'\''"
-            else
-                empty
-            end
-        )
-    ' response.tmp > assets/.data 2>/dev/null; then
+    if ! jq -r --arg asset "$native_asset" "$(cli_release_jq)" response.tmp > assets/.data 2> /dev/null; then
         rm -f headers.tmp response.tmp
         notify msg "Unable to fetch CLI info from API!\nRetry later."
         return 1
@@ -677,7 +669,7 @@ bundleParser() {
     fi
 
     PATCHES_FILE="assets/$SOURCE/Patches-$PATCHES_VERSION.$PATCHES_EXT"
-    CLI_FILE="assets/CLI-$CLI_VERSION.jar"
+    CLI_FILE=$(cli_file_path "$PATCHES_EXT" "$CLI_VERSION")
     local PATCHES_JSON_FILE="assets/$SOURCE/Patches-$PATCHES_VERSION.json"
 
     for f in assets/"$SOURCE"/Patches-*; do
@@ -686,7 +678,7 @@ bundleParser() {
         [ -f "$f" ] && rm -f "$f"
     done
 
-    for f in assets/CLI-*.jar; do
+    for f in assets/CLI-*.jar assets/reseam-*; do
         [ "$f" = "$CLI_FILE" ] && continue
         [ -f "$f" ] && rm -f "$f"
     done
@@ -713,6 +705,8 @@ bundleParser() {
         fi
         [ "$cli_size_ok" = true ] && save_cli_to_cache "$SOURCE" "$CLI_VERSION" "$CLI_FILE"
     fi
+
+    ensureCliExecutable
 
     parsePatchesJson || return 1
 

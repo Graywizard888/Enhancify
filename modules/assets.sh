@@ -97,7 +97,7 @@ save_cli_to_cache() {
     local cli_filename
     cli_filename=$(basename "$downloaded_file")
 
-    for old_cli in "$cache_dir"/CLI-*.jar; do
+    for old_cli in "$cache_dir"/CLI-*.jar "$cache_dir"/reseam-*; do
         [ -f "$old_cli" ] && [ "$old_cli" != "$cache_dir/$cli_filename" ] && rm -f "$old_cli"
     done
 
@@ -379,15 +379,56 @@ collectPendingDownloads() {
 
     if [ "$cli_ok" = false ]; then
         if get_cached_cli "$SOURCE" "$CLI_VERSION" "$CLI_FILE"; then
-            notify info "CLI cache hit: CLI-$CLI_VERSION.jar"
+            notify info "CLI cache hit: $(basename "$CLI_FILE")"
         else
             dl_urls+=("$CLI_URL")
             dl_dirs+=("$(dirname "$CLI_FILE")")
             dl_files+=("$(basename "$CLI_FILE")")
             dl_sizes+=("$CLI_SIZE")
-            dl_labels+=("CLI-$CLI_VERSION.jar")
+            dl_labels+=("$(basename "$CLI_FILE")")
         fi
     fi
+}
+
+# Reseam (.reseam) patch bundles need the Reseam CLI, a native Android arm64 binary built by this repository's
+# "Build Reseam CLI" workflow and published as one release with a fixed tag. It is fetched by that tag, so it is the same
+# build whether or not pre-releases are enabled in the settings (the release itself is marked as a pre-release).
+RESEAM_CLI_REPO="Graywizard888/Enhancify"
+RESEAM_CLI_TAG="reseam-cli"
+RESEAM_CLI_ASSET="reseam-android-arm64"
+
+# The CLI file for a patches extension and CLI version: a .jar for ReVanced/Morphe style bundles, a binary for .reseam.
+cli_file_path() {
+    if [ "$1" = "reseam" ]; then
+        echo "assets/reseam-$2"
+    else
+        echo "assets/CLI-$2.jar"
+    fi
+}
+
+# The jq program that turns a GitHub release into CLI_VERSION/CLI_URL/CLI_SIZE lines. --arg asset is the exact name of a
+# native CLI asset ("" for jar CLIs). The Reseam release is named "Reseam CLI v1.4.0 (...)": the version is taken from there.
+cli_release_jq() {
+    cat << 'JQ'
+if type == "array" then .[0] else . end |
+(if (.tag_name | startswith("reseam-cli")) then ((.name // "") | capture("(?<v>v[0-9][0-9.]*)").v // .tag_name) else .tag_name end) as $v |
+"CLI_VERSION='\($v)'",
+(
+    .assets[] |
+    if (.name | endswith(".jar")) or ($asset != "" and .name == $asset) then
+        "CLI_URL='\(.browser_download_url)'",
+        "CLI_SIZE='\(.size|tostring)'"
+    else
+        empty
+    end
+)
+JQ
+}
+
+# Native CLIs (Reseam) must be executable.
+ensureCliExecutable() {
+    [ "$PATCHES_EXT" = "reseam" ] && [ -f "$CLI_FILE" ] && chmod +x "$CLI_FILE" 2> /dev/null
+    return 0
 }
 
 get_patches_extension_from_api() {
@@ -408,6 +449,12 @@ get_patches_extension_from_api() {
         return 0
     fi
 
+    if jq -e '.assets[]? | select(.name | endswith(".reseam"))' \
+            <<< "$response_data" &>/dev/null; then
+        echo "reseam"
+        return 0
+    fi
+
     echo "mpp"
 }
 
@@ -421,6 +468,10 @@ get_patches_extension() {
         fi
         if ls assets/"$source"/Patches-*.rvp 2>/dev/null | grep -q .; then
             echo "rvp"
+            return 0
+        fi
+        if ls assets/"$source"/Patches-*.reseam 2>/dev/null | grep -q .; then
+            echo "reseam"
             return 0
         fi
     fi
@@ -655,6 +706,7 @@ fetch_revanced_custom_api() {
 
     local patches_ext="rvp"
     [[ "$download_url" == *.mpp ]] && patches_ext="mpp"
+    [[ "$download_url" == *.reseam ]] && patches_ext="reseam"
 
     {
         echo "PATCHES_VERSION='$version'"
@@ -675,6 +727,11 @@ fetch_revanced_custom_api() {
 resolve_cli_repo() {
     local patches_ext="$1"
     local source="$2"
+
+    if [ "$patches_ext" = "reseam" ]; then
+        echo "$RESEAM_CLI_REPO"
+        return 0
+    fi
 
     case "$source" in
         ReVanced)
@@ -729,6 +786,8 @@ fetch_patches_from_gitlab() {
         PATCHES_EXT="mpp"
     elif jq -e '.[0].assets.links[]? | select(.name | endswith(".rvp"))' response.tmp &>/dev/null; then
         PATCHES_EXT="rvp"
+    elif jq -e '.[0].assets.links[]? | select(.name | endswith(".reseam"))' response.tmp &>/dev/null; then
+        PATCHES_EXT="reseam"
     fi
 
     if ! jq -r --arg ext "$PATCHES_EXT" '
@@ -771,8 +830,12 @@ fetch_cli_from_github() {
 
     [ -n "$AUTH_HEADER" ] && CURL_CMD+=(-H "$AUTH_HEADER" -D headers.tmp)
 
-    local CLI_API_URL
-    if [ "$USE_PRE_RELEASE" == "on" ]; then
+    local CLI_API_URL native_asset=""
+    if [ "$cli_repo" = "$RESEAM_CLI_REPO" ]; then
+        # The Reseam CLI: always the release with the fixed tag, whatever the pre-release setting is.
+        CLI_API_URL="https://api.github.com/repos/$cli_repo/releases/tags/$RESEAM_CLI_TAG"
+        native_asset="$RESEAM_CLI_ASSET"
+    elif [ "$USE_PRE_RELEASE" == "on" ]; then
         CLI_API_URL="https://api.github.com/repos/$cli_repo/releases"
     else
         CLI_API_URL="https://api.github.com/repos/$cli_repo/releases/latest"
@@ -786,24 +849,16 @@ fetch_cli_from_github() {
         rm -f headers.tmp
     fi
 
-    if ! jq -r '
-            if type == "array" then .[0] else . end |
-        "CLI_VERSION='\''\(.tag_name)'\''",
-        (
-            .assets[] |
-            if (.name | endswith(".jar")) then
-                "CLI_URL='\''\(.browser_download_url)'\''",
-                "CLI_SIZE='\''\(.size|tostring)'\''"
-            else
-                empty
-            end
-        )
-    ' response.tmp > assets/.data 2>/dev/null; then
+    if ! jq -r --arg asset "$native_asset" "$(cli_release_jq)" response.tmp > assets/.data 2> /dev/null; then
         rm -f response.tmp
         return 1
     fi
 
     rm -f response.tmp
+    # A release without the expected file (e.g. the Reseam release is still a draft) is a failure, not an empty CLI.
+    if ! grep -q "^CLI_URL=" assets/.data; then
+        return 1
+    fi
     return 0
 }
 
@@ -1022,7 +1077,7 @@ fetchAssets() {
     fi
 
     PATCHES_FILE="assets/$SOURCE/Patches-$PATCHES_VERSION.$PATCHES_EXT"
-    CLI_FILE="assets/CLI-$CLI_VERSION.jar"
+    CLI_FILE=$(cli_file_path "$PATCHES_EXT" "$CLI_VERSION")
     local PATCHES_JSON_FILE="assets/$SOURCE/Patches-$PATCHES_VERSION.json"
 
     for f in assets/"$SOURCE"/Patches-*; do
@@ -1031,7 +1086,7 @@ fetchAssets() {
         [ -f "$f" ] && rm -f "$f"
     done
 
-    for f in assets/CLI-*.jar; do
+    for f in assets/CLI-*.jar assets/reseam-*; do
         [ "$f" = "$CLI_FILE" ] && continue
         [ -f "$f" ] && rm -f "$f"
     done
@@ -1064,6 +1119,8 @@ fetchAssets() {
             [ "$cli_size_ok" = true ] && save_cli_to_cache "$SOURCE" "$CLI_VERSION" "$CLI_FILE"
         fi
     fi
+
+    ensureCliExecutable
 
     ASSETS_FETCHED=true
 

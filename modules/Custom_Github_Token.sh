@@ -1,4 +1,4 @@
-#!/data/data/com.termux/files/usr/bin/bash
+#!/usr/bin/bash
 
 TOKEN_DIR="$HOME/Enhancify"
 TOKEN_FILE="$TOKEN_DIR/github_token.json"
