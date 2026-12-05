@@ -28,6 +28,11 @@ on:
 permissions:
   contents: write
 
+# One run at a time: every run rewrites the same draft release.
+concurrency:
+  group: reseam-cli-draft
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
   TARGET: aarch64-linux-android
@@ -51,9 +56,13 @@ jobs:
             ref: ${{ inputs.dev_ref || 'main' }}
     steps:
       - name: Check out the Reseam engine
-        run: git clone --depth 1 --branch "${{ matrix.ref }}" https://github.com/Reseam/reseam.git reseam
+        run: |
+          # fetch + checkout instead of clone --branch: an annotated tag makes clone print a "not a commit" warning
+          git init -q reseam
+          git -C reseam fetch -q --depth 1 https://github.com/Reseam/reseam.git "${{ matrix.ref }}"
+          git -C reseam -c advice.detachedHead=false checkout -q FETCH_HEAD
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
@@ -61,10 +70,10 @@ jobs:
       - name: Install the pinned Rust toolchain and Android target
         working-directory: reseam
         run: |
-          rustup show active-toolchain || rustup toolchain install
+          rustup toolchain install
           rustup target add "$TARGET"
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -126,7 +135,7 @@ jobs:
           (cd dist && sha256sum "$(basename "$OUT")" > "$(basename "$OUT").sha256")
           echo "${{ matrix.channel }}|${{ matrix.ref }}|$(git -C reseam rev-parse --short HEAD)" > dist/${{ matrix.channel }}.meta
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: reseam-cli-${{ matrix.channel }}
           path: dist/
@@ -138,7 +147,7 @@ jobs:
     if: ${{ !cancelled() && needs.build.result != 'failure' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: reseam-cli-*
           path: dist
