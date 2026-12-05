@@ -111,6 +111,7 @@ parseJsonFromReseam() {
     _err=$(mktemp) || return 1
     if "$(reseamCli)" bundle list "$PATCHES_FILE" --json 2> "$_err" | reseamListToPatchesJson > "$_tmp" && [[ -s "$_tmp" ]]; then
         mv "$_tmp" "$_output_file"
+        : > "$_output_file.cli"
         AVAILABLE_PATCHES=$(cat "$_output_file")
         rm -f "$_err"
         echo 100

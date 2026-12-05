@@ -366,7 +366,7 @@ parseMultiSourcePatchesJson() {
         PATCHES_FILE="assets/$src/Patches-${sv}.${se}"
         JSON_URL="$jurl"
 
-        if [ -n "$JSON_URL" ]; then
+        if [ -n "$JSON_URL" ] && [[ "$PATCHES_FILE" != *.reseam ]]; then
             parseJsonFromAPI
         else
             parseJsonFromCLI | "${DIALOG[@]}" \
