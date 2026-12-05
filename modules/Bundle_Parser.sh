@@ -185,7 +185,7 @@ bundleParser() {
                 ;;
 
             2)
-                local internalStorage="${SHARED_STORAGE:-$HOME}"
+                local internalStorage="${SHARED_STORAGE:-$HOME/storage/shared}"
                 [ -d "$internalStorage" ] || internalStorage="$HOME"
                 local currentPath="$internalStorage"
                 local newPath=""

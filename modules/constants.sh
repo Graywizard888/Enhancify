@@ -1,10 +1,11 @@
 #!/usr/bin/bash
 
-# Internal storage. ~/storage/shared is a link made by termux-setup-storage (Termux and Shellterm). A plain folder with that
-# name is not internal storage (mkdir -p without the link leaves one in the app's private home), so then the real path is
-# used, and without access to it SHARED_STORAGE stays empty and Enhancify keeps its files in its own folder.
+# Internal storage. ~/storage/shared is a link made by termux-setup-storage (Termux and Shellterm), or at least a folder with
+# the usual Android folders in it. A plain empty folder with that name is not internal storage (mkdir -p without the link
+# leaves one in the app's private home), so then the real path is used, and without access to it SHARED_STORAGE stays empty
+# and Enhancify keeps its files in its own folder.
 SHARED_STORAGE="$HOME/storage/shared"
-if [ ! -L "$SHARED_STORAGE" ]; then
+if [ ! -L "$SHARED_STORAGE" ] && [ ! -d "$SHARED_STORAGE/Android" ] && [ ! -d "$SHARED_STORAGE/Download" ]; then
     if [ -d /storage/emulated/0 ] && [ -w /storage/emulated/0 ]; then
         SHARED_STORAGE="/storage/emulated/0"
     else
