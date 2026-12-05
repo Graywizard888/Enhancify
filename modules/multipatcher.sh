@@ -236,13 +236,13 @@ _collectMultiDownloads() {
 
     if [ "$cli_ok" = false ]; then
         if get_cached_cli "$SOURCE" "$CLI_VERSION" "$CLI_FILE"; then
-            notify info "CLI cache hit: CLI-$CLI_VERSION.jar"
+            notify info "CLI cache hit: $(basename "$CLI_FILE")"
         else
             _mu+=("$CLI_URL")
             _md+=("$(dirname "$CLI_FILE")")
             _mf+=("$(basename "$CLI_FILE")")
             _ms+=("$CLI_SIZE")
-            _ml+=("CLI-$CLI_VERSION.jar")
+            _ml+=("$(basename "$CLI_FILE")")
         fi
     fi
 
