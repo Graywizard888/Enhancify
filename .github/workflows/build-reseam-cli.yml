@@ -67,12 +67,12 @@ jobs:
       - name: Install the pinned Rust toolchain and Android target
         working-directory: reseam
         run: |
-          # Install the pinned toolchain explicitly and select it through the environment: relying on the toolchain file
-          # makes rustup warn about an "implicit override"/auto-install.
+          # Install the pinned toolchain explicitly and make it the default: relying on the toolchain file alone makes
+          # rustup warn about an "implicit override"/auto-install.
           CHANNEL=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
           rustup toolchain install "$CHANNEL" --profile minimal
-          echo "RUSTUP_TOOLCHAIN=$CHANNEL" >> "$GITHUB_ENV"
-          RUSTUP_TOOLCHAIN="$CHANNEL" rustup target add "$TARGET"
+          rustup default "$CHANNEL"
+          rustup target add "$TARGET"
 
       - uses: actions/cache@v6
         with:
