@@ -160,8 +160,8 @@ jobs:
           (cd dist && sha256sum reseam-android-arm64 > reseam-android-arm64.sha256)
           echo "${{ steps.ref.outputs.ref }}|$(git -C reseam rev-parse --short HEAD)" > dist/build.meta
 
-      # The binary is uploaded only to the draft release below (no workflow artifact copy).
-      - name: Refresh the single draft release
+      # The binary is uploaded only to the release below (a draft until it is published) (no workflow artifact copy).
+      - name: Refresh the Reseam CLI release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -172,9 +172,11 @@ jobs:
           NOTES="Reseam CLI $ref ($commit) built from source for aarch64-linux-android (Termux/Shellterm). Needs Java 17+ (pkg install openjdk-17/21/25). Built from https://github.com/Reseam/reseam with the desktop runtime enabled."
           # Drafts are not found by tag (GitHub reports an "untagged-..." tag for them), so look them up by listing and
           # match on the tag or on the title prefix. Earlier runs titled their draft "Reseam CLI (stable) ...".
+          # A release already published under the tag is refreshed in place (listed first) and keeps its published state;
+          # any extra drafts are removed.
           find_drafts() {
-            gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
-              -q ".[] | select(.draft == true and (.tag_name == \"$TAG\" or ((.name // \"\") | startswith(\"Reseam CLI\")))) | .id"
+            gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate |
+              jq -rs --arg tag "$TAG" 'add // [] | map(select(.tag_name == $tag or (.draft == true and ((.name // "") | startswith("Reseam CLI"))))) | sort_by(.draft) | .[].id'
           }
           mapfile -t IDS < <(find_drafts)
           if [ "${#IDS[@]}" -eq 0 ]; then
