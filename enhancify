@@ -13,6 +13,18 @@ fi
 
 SRC="$HOME/Enhancify"
 
+# First line for the launcher copy in $PREFIX/bin. Under Shellterm, termux-compat exports com.termux paths that only exist
+# inside the app's translated processes: the shell that runs the launcher resolves the shebang itself and needs the
+# real com.gwterm path ("bad interpreter: /data/data/com.termux/.../bash: no such file or directory").
+launcherShebang() {
+    local prefix="$PREFIX" real
+    if [ -n "$SHELLTERM_APP_DIR" ]; then
+        real="${prefix//\/data\/data\/com.termux/${SHELLTERM_APP_DIR%%:*}}"
+        [ -x "$real/bin/bash" ] && prefix="$real"
+    fi
+    echo "#!$prefix/bin/bash"
+}
+
 # Latest stable Enhancify release for self-update: GitHub's own "latest" release (never a draft or pre-release, and no
 # listing or paging involved). The Reseam CLI release in this repository is published as a pre-release, so it can never be
 # "latest"; as a second guard the tag must still look like an app version (v6.7.0). Empty when there is none or the API fails.
@@ -731,7 +743,7 @@ fetchSrc() {
         done
         rm -rf Enhancify-* &> /dev/null
         cp -f "$SRC/enhancify" "$PREFIX/bin/enhancify"
-        sed -i "1s|.*|#!$PREFIX/bin/bash|" "$PREFIX/bin/enhancify"
+        sed -i "1s|.*|$(launcherShebang)|" "$PREFIX/bin/enhancify"
         chmod +x "$PREFIX/bin/enhancify"
 
         echo ""
